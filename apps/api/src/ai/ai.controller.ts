@@ -1,4 +1,5 @@
 import { Body, Controller, HttpCode, Post } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import {
   assistantRequestSchema,
   parseGameMessageSchema,
@@ -30,6 +31,7 @@ export class AiController {
 
   @Post('assistant')
   @HttpCode(200)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   ask(
     @CurrentUser() user: UserDto,
     @Body({ schema: assistantRequestSchema }) body: AssistantRequestInput,

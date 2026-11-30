@@ -10,7 +10,7 @@ const WEEKDAY_ALIASES: Record<string, number> = {
   seg: 1,
   'terça-feira': 2,
   terca: 2,
-  'terça': 2,
+  terça: 2,
   ter: 2,
   'quarta-feira': 3,
   quarta: 3,
@@ -22,7 +22,7 @@ const WEEKDAY_ALIASES: Record<string, number> = {
   sexta: 5,
   sex: 5,
   sabado: 6,
-  'sábado': 6,
+  sábado: 6,
   sab: 6,
 };
 
@@ -70,11 +70,15 @@ export function foldPt(s: string): string {
 }
 
 /**
- * Interpreta horas em português: "21h", "21:00", "9 da noite", "9h30".
- * Devolve "HH:MM" ou null.
+ * Interpreta horas em português: "21h", "21:00", "9 da noite", "9h da noite",
+ * "meio-dia", "meia-noite". Devolve "HH:MM" ou null.
  */
 export function parseTimePt(raw: string): string | null {
   const s = foldPt(raw).replace(/\s+/g, ' ');
+  if (s === 'meio-dia' || s === 'meio dia' || s === 'meiodia') return '12:00';
+  if (s === 'meia-noite' || s === 'meia noite' || s === 'meianoite') {
+    return '00:00';
+  }
   const colon = /^(\d{1,2}):(\d{2})$/.exec(s);
   if (colon) {
     const h = Number(colon[1]);
@@ -89,14 +93,14 @@ export function parseTimePt(raw: string): string | null {
     if (h > 23 || m > 59) return null;
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   }
-  const night = /^(\d{1,2})\s*(?:da|de)\s*noite$/.exec(s);
+  const night = /^(\d{1,2})\s*h?\s*(?:da|de)\s*noite$/.exec(s);
   if (night) {
     let h = Number(night[1]);
     if (h < 12) h += 12;
     if (h > 23) return null;
     return `${String(h).padStart(2, '0')}:00`;
   }
-  const afternoon = /^(\d{1,2})\s*(?:da|de)\s*tarde$/.exec(s);
+  const afternoon = /^(\d{1,2})\s*h?\s*(?:da|de)\s*tarde$/.exec(s);
   if (afternoon) {
     let h = Number(afternoon[1]);
     if (h < 12) h += 12;
@@ -165,14 +169,13 @@ export function resolveRelativeWhen(
       dayFold.endsWith(' que vem');
     forceNextWeek = nextWeek;
 
-    let name = dayFold
+    const name = dayFold
       .replace(/\b(proxima|próxima|seguinte)\b/g, '')
       .replace(/\bque vem\b/g, '')
       .replace(/\bfeira\b/g, '')
       .replace(/-/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
-    // "segunda feira" → "segunda-feira" lookup via aliases after join
     const compact = name.replace(/ /g, '');
     targetWeekday =
       WEEKDAY_ALIASES[name] ??
@@ -196,8 +199,6 @@ export function resolveRelativeWhen(
       const minutesNow = clock.hour * 60 + clock.minute;
       const minutesGame = th * 60 + tm;
       if (minutesGame <= minutesNow || forceNextWeek) delta = 7;
-    } else if (forceNextWeek && delta < 7) {
-      // "sábado que vem" com delta>0 já é o próximo; force só quando delta===0
     }
     dateStr = addLisbonDays(clock.date, delta);
   }

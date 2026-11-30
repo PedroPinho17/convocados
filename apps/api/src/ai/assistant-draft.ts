@@ -10,6 +10,26 @@ import {
 import { lisbonClock, resolveRelativeWhen } from './resolve-when.js';
 import { TIME_ZONE } from './ai-draft.js';
 
+/**
+ * Campos que o modelo / a ferramenta podem enviar: dia e hora relativos,
+ * nunca startsAt (calendário).
+ */
+export const draftGameFieldsSchema = z.object({
+  title: z.string().trim().min(1).max(80).optional(),
+  location: z.string().trim().min(1).max(120).optional(),
+  /** Expressão relativa: "sexta", "amanhã" — nunca AAAA-MM-DD. */
+  day: z.string().trim().min(1).max(40).optional(),
+  /** "21h", "21:00", "9h da noite". */
+  time: z.string().trim().min(1).max(30).optional(),
+  slots: z.coerce.number().int().min(2).max(30).optional(),
+  subs: z.coerce.number().int().min(0).max(10).optional(),
+  totalEuros: z.coerce.number().min(0).max(10_000).optional(),
+  sport: sportSchema.optional(),
+  groupName: z.string().trim().min(1).max(60).optional(),
+  venueId: z.string().uuid().nullable().optional(),
+});
+export type DraftGameFields = z.infer<typeof draftGameFieldsSchema>;
+
 /** O que pedimos ao modelo para draft_game: dia relativo, nunca calendário. */
 export const draftModelOutputSchema = z.object({
   sport: z.unknown().optional(),
@@ -106,8 +126,9 @@ export function buildAssistantDraft(opts: {
   defaults: DraftDefaults;
   venues: VenueHit[];
   groupId?: string | null;
-  /** Campos já fornecidos (sobrepõem o modelo). */
-  fields?: ParsedGameDraft | null;
+  groupName?: string | null;
+  /** Campos da ferramenta (sem startsAt; day/time relativos). */
+  fields?: DraftGameFields | null;
 }): BuiltDraft {
   const parsed = draftModelOutputSchema.safeParse(opts.raw);
   const m = parsed.success ? parsed.data : {};
@@ -118,45 +139,41 @@ export function buildAssistantDraft(opts: {
   );
   const sport: Sport = sportParsed.success ? sportParsed.data : 'football';
 
-  const location =
-    fields.location ?? asString(m.location) ?? undefined;
+  const location = fields.location ?? asString(m.location) ?? undefined;
 
-  const day = asString(m.day);
-  const time = asString(m.time);
-  let startsAt = fields.startsAt;
+  const day = fields.day ?? asString(m.day);
+  const time = fields.time ?? asString(m.time);
+
+  const notesParts: string[] = [];
+  const modelNotes = asString(m.notes);
+  if (modelNotes) notesParts.push(modelNotes);
+
+  let startsAt: string | undefined;
   let weekdayName: string | undefined;
   let timeLabel: string | undefined;
-  if (!startsAt && (day || time)) {
+
+  if (day || time) {
     const when = resolveRelativeWhen({ day, time }, opts.now);
     if (when.ok) {
       startsAt = when.startsAt;
       weekdayName = when.weekdayName;
       timeLabel = when.time;
+    } else {
+      notesParts.push(when.error);
     }
-  } else if (startsAt) {
-    const c = lisbonClock(new Date(startsAt));
-    weekdayName = [
-      'domingo',
-      'segunda',
-      'terça',
-      'quarta',
-      'quinta',
-      'sexta',
-      'sábado',
-    ][c.weekday];
-    timeLabel = c.time;
   }
 
-  const slots =
-    fields.slots ??
-    asNumber(m.slots) ??
-    undefined;
-  const subs =
-    fields.subs ??
-    asNumber(m.subs) ??
-    opts.defaults.subs;
-  let totalPriceCents = fields.totalPriceCents;
-  if (totalPriceCents === undefined) {
+  if (startsAt && Date.parse(startsAt) <= opts.now.getTime()) {
+    startsAt = undefined;
+    notesParts.push('A data já passou.');
+  }
+
+  const slots = fields.slots ?? asNumber(m.slots) ?? undefined;
+  const subs = fields.subs ?? asNumber(m.subs) ?? opts.defaults.subs;
+  let totalPriceCents: number | undefined;
+  if (fields.totalEuros !== undefined) {
+    totalPriceCents = Math.round(fields.totalEuros * 100);
+  } else {
     const euros = asNumber(m.totalEuros);
     if (euros !== undefined) totalPriceCents = Math.round(euros * 100);
     else totalPriceCents = opts.defaults.totalPriceCents;
@@ -168,25 +185,19 @@ export function buildAssistantDraft(opts: {
   }
 
   let venueId = fields.venueId ?? null;
+  let venueName: string | undefined;
   let needsVenue = false;
   if (!venueId && location && opts.venues.length === 1) {
     venueId = opts.venues[0]!.id;
+    venueName = opts.venues[0]!.name;
   } else if (!venueId && opts.venues.length > 1) {
     needsVenue = true;
+  } else if (venueId) {
+    venueName = opts.venues.find((v) => v.id === venueId)?.name;
   }
 
-  const groupId =
-    fields.groupId !== undefined
-      ? fields.groupId
-      : (opts.groupId ?? null);
-
-  const notesParts: string[] = [];
-  const modelNotes = asString(m.notes);
-  if (modelNotes) notesParts.push(modelNotes);
-  if (day && time && !startsAt) {
-    const when = resolveRelativeWhen({ day, time }, opts.now);
-    if (!when.ok) notesParts.push(when.error);
-  }
+  const groupId = opts.groupId ?? null;
+  const groupName = opts.groupName ?? fields.groupName ?? asString(m.groupName);
 
   const payload: ParsedGameDraft = {
     title,
@@ -198,6 +209,8 @@ export function buildAssistantDraft(opts: {
     sport,
     venueId,
     groupId,
+    ...(groupName ? { groupName } : {}),
+    ...(venueName ? { venueName } : {}),
   };
   if (notesParts.length > 0) {
     payload.notes = notesParts.join(' ').slice(0, 500);
@@ -235,7 +248,6 @@ export function buildAssistantDraft(opts: {
     if (check.success) {
       createInput = check.data;
     } else {
-      // Schema falhou apesar dos campos presentes (ex.: startsAt no passado).
       for (const issue of check.error.issues) {
         const path = issue.path[0];
         if (

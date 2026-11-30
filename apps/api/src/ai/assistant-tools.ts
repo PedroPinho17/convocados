@@ -3,7 +3,6 @@ import { z } from 'zod';
 import {
   SPORTS,
   formatPlayerGameResult,
-  parsedGameDraftSchema,
   type AssistantAction,
   type Sport,
   type VenueSearchQuery,
@@ -22,6 +21,7 @@ import { AiService } from './ai.service.js';
 import {
   buildAssistantDraft,
   buildDraftExtractPrompt,
+  draftGameFieldsSchema,
 } from './assistant-draft.js';
 import { foldPt } from './resolve-when.js';
 
@@ -54,7 +54,7 @@ export const findVenuesArgsSchema = z
 export const draftGameArgsSchema = z
   .object({
     text: z.string().trim().min(10).max(4000).optional(),
-    fields: parsedGameDraftSchema.optional(),
+    fields: draftGameFieldsSchema.optional(),
   })
   .refine((v) => Boolean(v.text || v.fields), {
     message: 'Indica text ou fields.',
@@ -151,12 +151,48 @@ export const ASSISTANT_TOOL_DEFS = [
     function: {
       name: 'draft_game',
       description:
-        'Prepara um rascunho de jogo a partir de texto ou campos. Nunca cria o jogo; o cliente confirma.',
+        'Prepara um rascunho de jogo a partir de texto ou campos. Nunca cria o jogo; o cliente confirma. Nunca envies startsAt nem datas de calendário.',
       parameters: {
         type: 'object',
         properties: {
-          text: { type: 'string' },
-          fields: { type: 'object' },
+          text: {
+            type: 'string',
+            description: 'Pedido do utilizador em linguagem natural.',
+          },
+          fields: {
+            type: 'object',
+            description:
+              'Campos estruturados. Sem startsAt: usa day/time relativos.',
+            properties: {
+              title: { type: 'string' },
+              location: { type: 'string' },
+              day: {
+                type: 'string',
+                description:
+                  "Expressão relativa como 'sexta', 'amanhã', 'próxima quinta' — nunca uma data AAAA-MM-DD.",
+              },
+              time: {
+                type: 'string',
+                description: "Hora relativa como '21h', '21:00', '9h da noite'.",
+              },
+              slots: { type: 'integer' },
+              subs: { type: 'integer' },
+              totalEuros: { type: 'number' },
+              sport: {
+                type: 'string',
+                enum: [
+                  'football',
+                  'futsal',
+                  'padel',
+                  'tennis',
+                  'basketball',
+                  'volleyball',
+                  'other',
+                ],
+              },
+              groupName: { type: 'string' },
+            },
+          },
         },
       },
     },
@@ -288,7 +324,7 @@ export class AssistantTools {
     }
     const unpaid = detail.participations
       .filter((p) => p.status === 'confirmed' && !p.paid)
-      .map((p) => ({ name: p.userName, userId: p.userId }));
+      .map((p) => ({ name: p.userName }));
     return { unpaid, totalPriceCents: detail.totalPriceCents };
   }
 
@@ -472,11 +508,12 @@ export class AssistantTools {
       : [];
 
     const groupName =
-      typeof (raw as { groupName?: unknown }).groupName === 'string'
+      args.fields?.groupName ??
+      (typeof (raw as { groupName?: unknown }).groupName === 'string'
         ? (raw as { groupName: string }).groupName
-        : undefined;
-    const groupId = groupName
-      ? await this.matchGroupId(userId, groupName)
+        : undefined);
+    const matched = groupName
+      ? await this.matchGroup(userId, groupName)
       : null;
 
     const built = buildAssistantDraft({
@@ -484,7 +521,8 @@ export class AssistantTools {
       now,
       defaults,
       venues,
-      groupId,
+      groupId: matched?.id ?? null,
+      groupName: matched?.name ?? groupName ?? null,
       fields: args.fields,
     });
 
@@ -536,13 +574,13 @@ export class AssistantTools {
     };
   }
 
-  private async matchGroupId(
+  private async matchGroup(
     userId: string,
     name: string,
-  ): Promise<string | null> {
+  ): Promise<{ id: string; name: string } | null> {
     const groups = await this.groups.listMine(userId);
     const want = foldPt(name);
     const hit = groups.find((g) => foldPt(g.name) === want);
-    return hit?.id ?? null;
+    return hit ? { id: hit.id, name: hit.name } : null;
   }
 }
