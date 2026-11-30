@@ -14,19 +14,25 @@ type Props = {
   groups?: GroupDto[];
   /** Grupo já escolhido (página do grupo). */
   groupId?: string | null;
+  /** Rascunho vindo do assistente (Editar). */
+  initialDraft?: ParsedGameDraft | null;
 };
 
 /**
  * Criar um jogo de uma de duas formas: preencher à mão, ou colar a mensagem do grupo
  * e a IA preenche. Depois da IA, volta ao formulário já preenchido, para rever e criar.
  */
-export function NewGame({ onCreate, groups, groupId }: Props) {
+export function NewGame({ onCreate, groups, groupId, initialDraft }: Props) {
   const [mode, setMode] = useState<Mode>("manual");
   const [paste, setPaste] = useState("");
-  const [draft, setDraft] = useState<ParsedGameDraft | null>(null);
+  const [draft, setDraft] = useState<ParsedGameDraft | null>(initialDraft ?? null);
   const [formKey, setFormKey] = useState(0);
   const [aiPending, setAiPending] = useState(false);
-  const [aiInfo, setAiInfo] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
+  const [aiInfo, setAiInfo] = useState<{ tone: "ok" | "warn"; text: string } | null>(
+    initialDraft
+      ? { tone: "ok", text: "Rascunho do assistente: revê e cria o jogo." }
+      : null,
+  );
   const [error, setError] = useState<string | null>(null);
 
   async function onParse() {

@@ -1,8 +1,9 @@
 import { useCallback, useLayoutEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { router, useFocusEffect, useNavigation } from "expo-router";
-import type { CreateGameInput, GameDto, GroupDto } from "@convocados/shared";
+import type { CreateGameInput, GameDto, GroupDto, ParsedGameDraft } from "@convocados/shared";
 import { ApiError, createGame, listGames, listGroups } from "../../lib/api";
+import { takePendingDraft } from "../../lib/pending-draft";
 import { NewGame } from "../../components/new-game";
 import { GameCard } from "../../components/game-card";
 import { Card, CardTitle, Columns, Notice, Screen } from "../../components/ui";
@@ -16,6 +17,8 @@ export default function GamesScreen() {
   const [loaded, setLoaded] = useState<{ games: GameDto[]; at: number } | null>(null);
   const [groups, setGroups] = useState<GroupDto[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [assistantDraft, setAssistantDraft] = useState<ParsedGameDraft | null>(null);
+  const [draftKey, setDraftKey] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -34,6 +37,11 @@ export default function GamesScreen() {
   useFocusEffect(
     useCallback(() => {
       void load();
+      const d = takePendingDraft();
+      if (d) {
+        setAssistantDraft(d);
+        setDraftKey((k) => k + 1);
+      }
     }, [load]),
   );
 
@@ -123,7 +131,12 @@ export default function GamesScreen() {
         side={
           <Card>
             <CardTitle>Novo jogo</CardTitle>
-            <NewGame onCreate={onCreate} groups={groups} />
+            <NewGame
+              key={draftKey}
+              onCreate={onCreate}
+              groups={groups}
+              initialDraft={assistantDraft}
+            />
           </Card>
         }
       />

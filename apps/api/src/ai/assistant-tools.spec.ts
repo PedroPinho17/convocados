@@ -14,6 +14,7 @@ import type { GamesService } from '../games/games.service.js';
 import type { ProfilesService } from '../profiles/profiles.service.js';
 import type { AttendanceService } from '../attendance/attendance.service.js';
 import type { VenuesService } from '../venues/venues.service.js';
+import type { GroupsService } from '../groups/groups.service.js';
 import type { AiService } from './ai.service.js';
 
 describe('assistant tool zod schemas', () => {
@@ -103,6 +104,7 @@ describe('AssistantTools permissões', () => {
       {} as ProfilesService,
       {} as AttendanceService,
       {} as VenuesService,
+      {} as GroupsService,
       {} as AiService,
     );
   }

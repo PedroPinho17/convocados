@@ -1,10 +1,11 @@
 import { ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import {
+  SPORTS,
   formatPlayerGameResult,
   parsedGameDraftSchema,
   type AssistantAction,
-  type ParsedGameDraft,
+  type Sport,
   type VenueSearchQuery,
 } from '@convocados/shared';
 import { Participation, TeamAssignment } from '@convocados/db';
@@ -16,8 +17,13 @@ import { ParticipationsService } from '../participations/participations.service.
 import { ProfilesService } from '../profiles/profiles.service.js';
 import { AttendanceService } from '../attendance/attendance.service.js';
 import { VenuesService } from '../venues/venues.service.js';
+import { GroupsService } from '../groups/groups.service.js';
 import { AiService } from './ai.service.js';
-import { buildSystemPrompt, isUsable, toDraft } from './ai-draft.js';
+import {
+  buildAssistantDraft,
+  buildDraftExtractPrompt,
+} from './assistant-draft.js';
+import { foldPt } from './resolve-when.js';
 
 export const getMyStatsArgsSchema = z.object({
   period: z.enum(['week', 'month', 'year', 'all']).default('month'),
@@ -183,6 +189,7 @@ export class AssistantTools {
     private readonly profiles: ProfilesService,
     private readonly attendance: AttendanceService,
     private readonly venues: VenuesService,
+    private readonly groups: GroupsService,
     private readonly ai: AiService,
   ) {}
 
@@ -248,6 +255,7 @@ export class AssistantTools {
         case 'draft_game':
           return this.draftGame(
             parsed.data as z.infer<typeof draftGameArgsSchema>,
+            userId,
             now,
           );
       }
@@ -422,9 +430,10 @@ export class AssistantTools {
 
   private async draftGame(
     args: z.infer<typeof draftGameArgsSchema>,
+    userId: string,
     now: Date,
   ): Promise<ToolRunResult> {
-    let draft: ParsedGameDraft;
+    let raw: unknown = {};
     if (args.text) {
       if (!this.ai.hasApiKey) {
         return {
@@ -436,42 +445,104 @@ export class AssistantTools {
       }
       try {
         const content = await this.ai.chat({
-          system: buildSystemPrompt(now),
+          system: buildDraftExtractPrompt(now),
           user: args.text,
           json: true,
         });
-        draft = toDraft(JSON.parse(content) as unknown, now);
-        if (args.fields) draft = { ...draft, ...args.fields };
+        raw = JSON.parse(content) as unknown;
       } catch {
-        draft = args.fields ?? {
-          notes: 'A IA não respondeu. Confirma os campos à mão.',
-        };
+        raw = {};
       }
-    } else {
-      draft = parsedGameDraftSchema.parse(args.fields ?? {});
     }
 
-    const ok = isUsable(draft);
+    const defaults = await this.draftDefaults(userId, now);
+    const locationHint =
+      args.fields?.location ??
+      (typeof (raw as { location?: unknown }).location === 'string'
+        ? (raw as { location: string }).location
+        : undefined);
+    const venues = locationHint
+      ? (
+          await this.venues.search({
+            q: locationHint,
+            limit: 5,
+            radiusKm: 15,
+          })
+        ).map((v) => ({ id: v.id, name: v.name, city: v.city }))
+      : [];
+
+    const groupName =
+      typeof (raw as { groupName?: unknown }).groupName === 'string'
+        ? (raw as { groupName: string }).groupName
+        : undefined;
+    const groupId = groupName
+      ? await this.matchGroupId(userId, groupName)
+      : null;
+
+    const built = buildAssistantDraft({
+      raw,
+      now,
+      defaults,
+      venues,
+      groupId,
+      fields: args.fields,
+    });
+
     const action: AssistantAction = {
       type: 'create_game_draft',
-      payload: draft,
+      payload: built.payload,
+      missingFields: built.missingFields,
+      needsVenue: built.needsVenue || undefined,
     };
+
     return {
       content: {
-        ok,
-        draft: {
-          title: draft.title,
-          location: draft.location,
-          startsAt: draft.startsAt,
-          slots: draft.slots,
-          subs: draft.subs,
-          totalPriceCents: draft.totalPriceCents,
-          sport: draft.sport,
-          notes: draft.notes,
-        },
-        note: 'Rascunho pronto. O utilizador tem de confirmar na app para criar o jogo.',
+        ok: built.missingFields.length === 0,
+        draft: built.payload,
+        missingFields: built.missingFields,
+        needsVenue: built.needsVenue,
+        note:
+          built.missingFields.length === 0
+            ? 'Rascunho completo. O utilizador confirma no cartão abaixo.'
+            : `Faltam: ${built.missingFields.join(', ')}. Pergunta só esses campos.`,
       },
       actions: [action],
     };
+  }
+
+  private async draftDefaults(
+    userId: string,
+    now: Date,
+  ): Promise<{ subs: number; totalPriceCents: number; sport: Sport }> {
+    const mine = await this.games.listMine(userId);
+    const past = mine
+      .filter((g) => new Date(g.startsAt) < now && g.status !== 'cancelled')
+      .sort(
+        (a, b) =>
+          new Date(b.startsAt).getTime() - new Date(a.startsAt).getTime(),
+      );
+    const last = past[0];
+    if (!last) {
+      return {
+        sport: 'football',
+        subs: SPORTS.football.subs,
+        totalPriceCents: 0,
+      };
+    }
+    return {
+      sport: last.sport,
+      subs: last.subs,
+      totalPriceCents: last.totalPriceCents,
+    };
+  }
+
+  private async matchGroupId(
+    userId: string,
+    name: string,
+  ): Promise<string | null> {
+    const groups = await this.groups.listMine(userId);
+    const want = foldPt(name);
+    const hit = groups.find((g) => foldPt(g.name) === want);
+    return hit?.id ?? null;
   }
 }

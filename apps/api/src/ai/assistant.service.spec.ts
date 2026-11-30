@@ -73,7 +73,13 @@ describe('AssistantService agent loop', () => {
     const tools = {
       run: vi.fn(async () => ({
         content: { ok: true, draft },
-        actions: [{ type: 'create_game_draft' as const, payload: draft }],
+        actions: [
+          {
+            type: 'create_game_draft' as const,
+            payload: draft,
+            missingFields: [],
+          },
+        ],
       })),
     } as unknown as AssistantTools;
 
@@ -105,7 +111,7 @@ describe('AssistantService agent loop', () => {
     ]);
 
     expect(reply.actions).toEqual([
-      { type: 'create_game_draft', payload: draft },
+      { type: 'create_game_draft', payload: draft, missingFields: [] },
     ]);
     expect(reply.reply).toMatch(/rascunho/i);
   });

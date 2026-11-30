@@ -614,14 +614,39 @@ export type AssistantRequestInput = z.infer<typeof assistantRequestSchema>;
 export const parsedGameDraftSchema = gameFieldsSchema.partial().extend({
   /** Notas da IA (ex.: "não encontrei a hora"). */
   notes: z.string().max(500).optional(),
+  /** Grupo opcional ao criar a partir do assistente. */
+  groupId: z.string().uuid().nullable().optional(),
 });
 export type ParsedGameDraft = z.infer<typeof parsedGameDraftSchema>;
 
+/**
+ * Campos em falta no rascunho do assistente (impedem "Criar jogo" até estarem
+ * resolvidos). O payload pode ir incompleto; o cliente mostra missingFields.
+ */
+export const assistantDraftMissingFieldSchema = z.enum([
+  "title",
+  "location",
+  "startsAt",
+  "slots",
+  "subs",
+  "totalPriceCents",
+  "sport",
+]);
+export type AssistantDraftMissingField = z.infer<
+  typeof assistantDraftMissingFieldSchema
+>;
+
+export const createGameDraftActionSchema = z.object({
+  type: z.literal("create_game_draft"),
+  payload: parsedGameDraftSchema,
+  missingFields: z.array(assistantDraftMissingFieldSchema).default([]),
+  /** Vários campos possíveis: o utilizador deve escolher no formulário. */
+  needsVenue: z.boolean().optional(),
+});
+export type CreateGameDraftAction = z.infer<typeof createGameDraftActionSchema>;
+
 export const assistantActionSchema = z.discriminatedUnion("type", [
-  z.object({
-    type: z.literal("create_game_draft"),
-    payload: parsedGameDraftSchema,
-  }),
+  createGameDraftActionSchema,
 ]);
 export type AssistantAction = z.infer<typeof assistantActionSchema>;
 

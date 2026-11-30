@@ -18,16 +18,22 @@ type Props = {
   groups?: GroupDto[];
   /** Jogo novo dentro de um grupo (ecrã do grupo): grupo fixo. */
   groupId?: string | null;
+  /** Rascunho vindo do assistente (Editar). */
+  initialDraft?: ParsedGameDraft | null;
 };
 
-export function NewGame({ onCreate, groups = [], groupId }: Props) {
+export function NewGame({ onCreate, groups = [], groupId, initialDraft }: Props) {
   const c = usePalette();
   const [mode, setMode] = useState<Mode>("manual");
   const [paste, setPaste] = useState("");
-  const [draft, setDraft] = useState<ParsedGameDraft | null>(null);
+  const [draft, setDraft] = useState<ParsedGameDraft | null>(initialDraft ?? null);
   const [formKey, setFormKey] = useState(0);
   const [aiPending, setAiPending] = useState(false);
-  const [aiInfo, setAiInfo] = useState<{ tone: "ok" | "warn"; text: string } | null>(null);
+  const [aiInfo, setAiInfo] = useState<{ tone: "ok" | "warn"; text: string } | null>(
+    initialDraft
+      ? { tone: "ok", text: "Rascunho do assistente: revê e cria o jogo." }
+      : null,
+  );
   const [error, setError] = useState<string | null>(null);
 
   async function onParse() {

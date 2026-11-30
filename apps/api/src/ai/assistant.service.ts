@@ -13,12 +13,24 @@ import {
 const MAX_TOOL_CALLS = 4;
 
 const SYSTEM_PROMPT = `És o assistente "Pergunta ao Convocados" da app Convocados (organização de jogos amadores em Portugal).
-Responde de forma curta e amigável.
-Responde em português de Portugal (pt-PT), excepto se a última mensagem do utilizador estiver claramente em inglês — nesse caso responde em inglês.
+Responde em texto simples: sem markdown, sem asteriscos, sem listas com hífens decorativos, sem emojis.
+Respostas curtas e amigáveis em português de Portugal (pt-PT), excepto se a última mensagem do utilizador estiver claramente em inglês — nesse caso responde em inglês.
 Nunca inventes dados: usa as ferramentas quando precisares de estatísticas, jogos, pagamentos, campos ou rascunhos.
 Nunca peças nem reveles emails, passwords, tokens ou dados privados de outros utilizadores.
-Para criar um jogo, usa draft_game: isso só prepara um rascunho; o utilizador confirma na app.
+Para criar um jogo, usa draft_game. Quando o rascunho estiver pronto, diz exactamente: "Preparei o rascunho, confirma abaixo." Nunca digas para abrir a app, aprovar na app, ou ir a outro ecrã.
+Se missingFields não estiver vazio, pergunta só esses campos, um de cada vez se forem vários.
 Se uma ferramenta devolver forbidden/notFound, explica com delicadeza que não tens acesso.`;
+
+/** Remove markdown residual do modelo (**, *, #, bullets). */
+export function stripMarkdown(text: string): string {
+  return text
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^[-*]\s+/gm, '')
+    .replace(/`([^`]+)`/g, '$1')
+    .trim();
+}
 
 @Injectable()
 export class AssistantService {
@@ -70,9 +82,10 @@ export class AssistantService {
         });
 
         if (!result.toolCalls?.length) {
-          const reply =
+          const reply = stripMarkdown(
             result.content?.trim() ||
-            'Não consegui responder. Tenta reformular a pergunta.';
+              'Não consegui responder. Tenta reformular a pergunta.',
+          );
           return actions.length ? { reply, actions } : { reply };
         }
 
@@ -112,9 +125,10 @@ export class AssistantService {
         temperature: 0.3,
         json: false,
       });
-      const reply =
+      const reply = stripMarkdown(
         final.content?.trim() ||
-        'Cheguei ao limite de pesquisas neste pedido. Diz-me o que queres saber a seguir.';
+          'Cheguei ao limite de pesquisas neste pedido. Diz-me o que queres saber a seguir.',
+      );
       return actions.length ? { reply, actions } : { reply };
     } catch (err) {
       this.logger.warn(`assistant falhou: ${(err as Error).message}`);

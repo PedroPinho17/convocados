@@ -11,12 +11,15 @@ import { router } from "expo-router";
 import {
   SPORTS,
   createGameSchema,
-  type AssistantAction,
+  formatEuros,
+  sharePerPlayerCents,
+  type CreateGameDraftAction,
   type AssistantMessageInput,
   type CreateGameInput,
   type ParsedGameDraft,
 } from "@convocados/shared";
 import { ApiError, askAssistant, createGame } from "../lib/api";
+import { setPendingDraft } from "../lib/pending-draft";
 import { Button, Card, Notice } from "../components/ui";
 import { radius, usePalette, useThemedStyles, type Palette } from "../lib/theme";
 
@@ -26,43 +29,46 @@ const EXAMPLES = [
   "Como estão as minhas estatísticas este mês?",
   "Quais são os meus próximos jogos?",
   "Procura um pavilhão no Porto",
-  "Cria um jogo para quinta às 21h no pavilhão, somos 10, 30€",
+  "Marca um jogo sexta às 21h em Romariz para 10",
 ];
 
 function draftToCreateInput(draft: ParsedGameDraft): CreateGameInput | null {
-  const sport = draft.sport ?? "football";
   const parsed = createGameSchema.safeParse({
     title: draft.title,
     location: draft.location,
     startsAt: draft.startsAt,
-    slots: draft.slots ?? SPORTS[sport].slots,
-    subs: draft.subs ?? SPORTS[sport].subs,
-    totalPriceCents: draft.totalPriceCents ?? 3000,
-    sport,
+    slots: draft.slots,
+    subs: draft.subs,
+    totalPriceCents: draft.totalPriceCents,
+    sport: draft.sport ?? "football",
     venueId: draft.venueId ?? null,
+    groupId: draft.groupId ?? null,
   });
   return parsed.success ? parsed.data : null;
 }
 
-function formatDraftSummary(draft: ParsedGameDraft): string[] {
-  const lines: string[] = [];
-  if (draft.title) lines.push(`Título: ${draft.title}`);
-  if (draft.location) lines.push(`Local: ${draft.location}`);
-  if (draft.startsAt) {
-    lines.push(
-      `Quando: ${new Date(draft.startsAt).toLocaleString("pt-PT", {
-        dateStyle: "medium",
-        timeStyle: "short",
-      })}`,
-    );
-  }
-  if (draft.slots != null) lines.push(`Vagas: ${draft.slots}`);
-  if (draft.totalPriceCents != null) {
-    lines.push(`Preço: ${(draft.totalPriceCents / 100).toFixed(2)} €`);
-  }
-  if (draft.sport) lines.push(`Desporto: ${SPORTS[draft.sport].label}`);
-  if (draft.notes) lines.push(`Notas: ${draft.notes}`);
-  return lines;
+function formatWhen(iso: string) {
+  const d = new Date(iso);
+  const weekday = new Intl.DateTimeFormat("pt-PT", {
+    weekday: "long",
+    timeZone: "Europe/Lisbon",
+  }).format(d);
+  const date = d.toLocaleDateString("pt-PT", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Europe/Lisbon",
+  });
+  const hour = d.toLocaleTimeString("pt-PT", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/Lisbon",
+  });
+  return { weekday, date, hour };
+}
+
+function plainText(text: string) {
+  return text.replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\*([^*]+)\*/g, "$1");
 }
 
 export default function AssistenteScreen() {
@@ -72,8 +78,11 @@ export default function AssistenteScreen() {
   const [input, setInput] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [draftAction, setDraftAction] = useState<AssistantAction | null>(null);
+  const [draftAction, setDraftAction] = useState<CreateGameDraftAction | null>(
+    null,
+  );
   const [creating, setCreating] = useState(false);
+  const [createdGameId, setCreatedGameId] = useState<string | null>(null);
   const scrollRef = useRef<{
     scrollTo: (opts: { y: number; animated?: boolean }) => void;
   } | null>(null);
@@ -89,7 +98,7 @@ export default function AssistenteScreen() {
       scrollRef.current?.scrollTo({ y: Math.max(0, endY.current), animated: true });
     }, 50);
     return () => clearTimeout(t);
-  }, [messages, draftAction, pending, error]);
+  }, [messages, draftAction, pending, error, createdGameId]);
 
   async function send(text: string) {
     const content = text.trim();
@@ -97,6 +106,7 @@ export default function AssistenteScreen() {
 
     setError(null);
     setDraftAction(null);
+    setCreatedGameId(null);
     const userMsg: ChatMessage = {
       id: nextId("u"),
       role: "user",
@@ -133,12 +143,10 @@ export default function AssistenteScreen() {
   }
 
   async function onConfirmDraft() {
-    if (!draftAction || draftAction.type !== "create_game_draft") return;
+    if (!draftAction || draftAction.missingFields.length > 0) return;
     const inputGame = draftToCreateInput(draftAction.payload);
     if (!inputGame) {
-      setError(
-        "Faltam dados no rascunho. Completa o formulário em Jogos ou pede outro rascunho.",
-      );
+      setError("Faltam dados no rascunho. Usa Editar para completar.");
       return;
     }
     setCreating(true);
@@ -146,7 +154,7 @@ export default function AssistenteScreen() {
     try {
       const game = await createGame(inputGame);
       setDraftAction(null);
-      router.push({ pathname: "/games/[id]", params: { id: game.id } });
+      setCreatedGameId(game.id);
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Não foi possível criar o jogo.",
@@ -155,6 +163,17 @@ export default function AssistenteScreen() {
       setCreating(false);
     }
   }
+
+  function onEditDraft() {
+    if (!draftAction) return;
+    setPendingDraft(draftAction.payload);
+    router.push("/games");
+  }
+
+  const canCreate =
+    Boolean(draftAction) &&
+    (draftAction?.missingFields.length ?? 1) === 0 &&
+    !creating;
 
   return (
     <View style={[s.root, { backgroundColor: c.canvas }]}>
@@ -204,7 +223,7 @@ export default function AssistenteScreen() {
                     m.role === "user" ? s.bubbleUserText : s.bubbleAssistantText
                   }
                 >
-                  {m.content}
+                  {plainText(m.content)}
                 </Text>
               </View>
             ))}
@@ -216,29 +235,28 @@ export default function AssistenteScreen() {
           </View>
         )}
 
-        {draftAction?.type === "create_game_draft" ? (
+        {createdGameId ? (
           <Card>
-            <Text style={s.draftTitle}>Rascunho de jogo</Text>
-            {formatDraftSummary(draftAction.payload).map((line) => (
-              <Text key={line} style={s.draftLine}>
-                {line}
-              </Text>
-            ))}
-            <View style={s.draftActions}>
-              <Button
-                label={creating ? "A criar…" : "Criar jogo"}
-                onPress={() => void onConfirmDraft()}
-                disabled={creating || pending}
-                loading={creating}
-              />
-              <Button
-                label="Cancelar"
-                variant="secondary"
-                onPress={() => setDraftAction(null)}
-                disabled={creating}
-              />
-            </View>
+            <Text style={s.draftTitle}>Jogo criado.</Text>
+            <Button
+              label="Abrir jogo"
+              onPress={() =>
+                router.push({ pathname: "/games/[id]", params: { id: createdGameId } })
+              }
+            />
           </Card>
+        ) : null}
+
+        {draftAction?.type === "create_game_draft" ? (
+          <DraftCard
+            action={draftAction}
+            canCreate={canCreate}
+            creating={creating}
+            pending={pending}
+            onConfirm={() => void onConfirmDraft()}
+            onEdit={onEditDraft}
+            onCancel={() => setDraftAction(null)}
+          />
         ) : null}
 
         {error ? <Notice tone="danger" text={error} /> : null}
@@ -262,6 +280,64 @@ export default function AssistenteScreen() {
         />
       </View>
     </View>
+  );
+}
+
+function DraftCard({
+  action,
+  canCreate,
+  creating,
+  pending,
+  onConfirm,
+  onEdit,
+  onCancel,
+}: {
+  action: CreateGameDraftAction;
+  canCreate: boolean;
+  creating: boolean;
+  pending: boolean;
+  onConfirm: () => void;
+  onEdit: () => void;
+  onCancel: () => void;
+}) {
+  const s = useThemedStyles(styles);
+  const d = action.payload;
+  const sport = d.sport ?? "football";
+  const when = d.startsAt ? formatWhen(d.startsAt) : null;
+  const slots = d.slots ?? SPORTS[sport].slots;
+  const total = d.totalPriceCents ?? 0;
+  const perPerson = sharePerPlayerCents(total, slots);
+
+  return (
+    <Card>
+      <Text style={s.draftTitle}>Rascunho de jogo</Text>
+      <Text style={s.draftLine}>Título: {d.title ?? "—"}</Text>
+      <Text style={s.draftLine}>Desporto: {SPORTS[sport].label}</Text>
+      <Text style={s.draftLine}>
+        Dia: {when ? `${when.weekday}, ${when.date}` : "—"}
+      </Text>
+      <Text style={s.draftLine}>Hora: {when?.hour ?? "—"}</Text>
+      <Text style={s.draftLine}>Local: {d.location ?? "—"}</Text>
+      <Text style={s.draftLine}>Vagas: {d.slots ?? "—"}</Text>
+      <Text style={s.draftLine}>Suplentes: {d.subs ?? "—"}</Text>
+      <Text style={s.draftLine}>Custo total: {formatEuros(total)}</Text>
+      <Text style={s.draftLine}>Custo por pessoa: {formatEuros(perPerson)}</Text>
+      {action.missingFields.length > 0 ? (
+        <Text style={s.warn}>
+          Falta: {action.missingFields.join(", ")}. Completa com Editar ou no chat.
+        </Text>
+      ) : null}
+      <View style={s.draftActions}>
+        <Button
+          label={creating ? "A criar…" : "Criar jogo"}
+          onPress={onConfirm}
+          disabled={!canCreate || pending}
+          loading={creating}
+        />
+        <Button label="Editar" variant="secondary" onPress={onEdit} disabled={creating} />
+        <Button label="Cancelar" variant="ghost" onPress={onCancel} disabled={creating} />
+      </View>
+    </Card>
   );
 }
 
@@ -302,6 +378,7 @@ const styles = (c: Palette) => ({
   bubbleAssistantText: { color: c.ink, fontSize: 15, lineHeight: 21 },
   draftTitle: { fontSize: 17, fontWeight: "700" as const, color: c.ink, marginBottom: 6 },
   draftLine: { fontSize: 14, color: c.muted, marginBottom: 2 },
+  warn: { fontSize: 14, color: c.warn, marginTop: 8 },
   draftActions: { gap: 8, marginTop: 12 },
   composer: {
     borderTopWidth: 1,

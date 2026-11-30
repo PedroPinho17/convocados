@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { CreateGameInput, GameDto, GroupDto } from "@convocados/shared";
+import type { CreateGameInput, GameDto, GroupDto, ParsedGameDraft } from "@convocados/shared";
 import { ApiError, createGame, listGames, listGroups } from "@/lib/api";
+import { takeAssistantDraft } from "@/lib/assistant-draft";
 import { NewGame } from "@/components/new-game";
 import { GameCard } from "@/components/game-card";
 import { AppNav } from "@/components/app-nav";
@@ -17,6 +18,9 @@ export default function GamesPage() {
   const [loaded, setLoaded] = useState<{ games: GameDto[]; at: number } | null>(null);
   const [groups, setGroups] = useState<GroupDto[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [assistantDraft] = useState<ParsedGameDraft | null>(() =>
+    typeof window === "undefined" ? null : takeAssistantDraft(),
+  );
   const games = loaded?.games ?? null;
 
   const onLoadError = useCallback(
@@ -124,7 +128,11 @@ export default function GamesPage() {
 
           <Card className="lg:sticky lg:top-20">
             <CardTitle>Novo jogo</CardTitle>
-            <NewGame onCreate={onCreate} groups={groups} />
+            <NewGame
+              onCreate={onCreate}
+              groups={groups}
+              initialDraft={assistantDraft}
+            />
           </Card>
         </div>
       </Page>

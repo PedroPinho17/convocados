@@ -1,16 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   SPORTS,
   createGameSchema,
-  type AssistantAction,
+  formatEuros,
+  sharePerPlayerCents,
+  type CreateGameDraftAction,
   type AssistantMessageInput,
   type CreateGameInput,
   type ParsedGameDraft,
 } from "@convocados/shared";
 import { ApiError, askAssistant, createGame } from "@/lib/api";
+import { stashAssistantDraft } from "@/lib/assistant-draft";
 import { Button, Notice, cn, inputClass } from "@/components/ui";
 
 type ChatMessage = AssistantMessageInput & { id: string };
@@ -19,43 +23,50 @@ const EXAMPLES = [
   "Como estão as minhas estatísticas este mês?",
   "Quais são os meus próximos jogos?",
   "Procura um pavilhão no Porto",
-  "Cria um jogo para quinta às 21h no pavilhão, somos 10, 30€",
+  "Marca um jogo sexta às 21h em Romariz para 10",
 ];
 
 function draftToCreateInput(draft: ParsedGameDraft): CreateGameInput | null {
-  const sport = draft.sport ?? "football";
   const parsed = createGameSchema.safeParse({
     title: draft.title,
     location: draft.location,
     startsAt: draft.startsAt,
-    slots: draft.slots ?? SPORTS[sport].slots,
-    subs: draft.subs ?? SPORTS[sport].subs,
-    totalPriceCents: draft.totalPriceCents ?? 3000,
-    sport,
+    slots: draft.slots,
+    subs: draft.subs,
+    totalPriceCents: draft.totalPriceCents,
+    sport: draft.sport ?? "football",
     venueId: draft.venueId ?? null,
+    groupId: draft.groupId ?? null,
   });
   return parsed.success ? parsed.data : null;
 }
 
-function formatDraftSummary(draft: ParsedGameDraft): string[] {
-  const lines: string[] = [];
-  if (draft.title) lines.push(`Título: ${draft.title}`);
-  if (draft.location) lines.push(`Local: ${draft.location}`);
-  if (draft.startsAt) {
-    lines.push(
-      `Quando: ${new Date(draft.startsAt).toLocaleString("pt-PT", {
-        dateStyle: "medium",
-        timeStyle: "short",
-      })}`,
-    );
-  }
-  if (draft.slots != null) lines.push(`Vagas: ${draft.slots}`);
-  if (draft.totalPriceCents != null) {
-    lines.push(`Preço: ${(draft.totalPriceCents / 100).toFixed(2)} €`);
-  }
-  if (draft.sport) lines.push(`Desporto: ${SPORTS[draft.sport].label}`);
-  if (draft.notes) lines.push(`Notas: ${draft.notes}`);
-  return lines;
+function formatWhen(iso: string) {
+  const d = new Date(iso);
+  const weekday = new Intl.DateTimeFormat("pt-PT", {
+    weekday: "long",
+    timeZone: "Europe/Lisbon",
+  }).format(d);
+  const date = d.toLocaleDateString("pt-PT", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Europe/Lisbon",
+  });
+  const hour = d.toLocaleTimeString("pt-PT", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/Lisbon",
+  });
+  return { weekday, date, hour };
+}
+
+function PlainText({ text }: { text: string }) {
+  return (
+    <span className="whitespace-pre-wrap break-words">
+      {text.replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\*([^*]+)\*/g, "$1")}
+    </span>
+  );
 }
 
 export function AssistantChat() {
@@ -64,8 +75,11 @@ export function AssistantChat() {
   const [input, setInput] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [draftAction, setDraftAction] = useState<AssistantAction | null>(null);
+  const [draftAction, setDraftAction] = useState<CreateGameDraftAction | null>(
+    null,
+  );
   const [creating, setCreating] = useState(false);
+  const [createdGameId, setCreatedGameId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const idSeq = useRef(0);
   const nextId = (prefix: string) => {
@@ -75,7 +89,7 @@ export function AssistantChat() {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages, draftAction, pending, error]);
+  }, [messages, draftAction, pending, error, createdGameId]);
 
   async function send(text: string) {
     const content = text.trim();
@@ -83,6 +97,7 @@ export function AssistantChat() {
 
     setError(null);
     setDraftAction(null);
+    setCreatedGameId(null);
     const userMsg: ChatMessage = {
       id: nextId("u"),
       role: "user",
@@ -120,11 +135,10 @@ export function AssistantChat() {
 
   async function onConfirmDraft() {
     if (!draftAction || draftAction.type !== "create_game_draft") return;
+    if (draftAction.missingFields.length > 0) return;
     const inputGame = draftToCreateInput(draftAction.payload);
     if (!inputGame) {
-      setError(
-        "Faltam dados no rascunho. Completa o formulário em Jogos ou pede outro rascunho.",
-      );
+      setError("Faltam dados no rascunho. Usa Editar para completar.");
       return;
     }
     setCreating(true);
@@ -132,7 +146,7 @@ export function AssistantChat() {
     try {
       const game = await createGame(inputGame);
       setDraftAction(null);
-      router.push(`/games/${game.id}`);
+      setCreatedGameId(game.id);
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Não foi possível criar o jogo.",
@@ -141,6 +155,15 @@ export function AssistantChat() {
       setCreating(false);
     }
   }
+
+  function onEditDraft() {
+    if (!draftAction) return;
+    stashAssistantDraft(draftAction.payload);
+    router.push("/games");
+  }
+
+  const missing = draftAction?.missingFields ?? [];
+  const canCreate = Boolean(draftAction) && missing.length === 0 && !creating;
 
   return (
     <div className="flex min-h-[min(70vh,640px)] flex-col gap-4">
@@ -187,7 +210,7 @@ export function AssistantChat() {
                     : "mr-auto bg-surface text-ink shadow-[var(--shadow-soft)] ring-1 ring-ink/5",
                 )}
               >
-                {m.content}
+                <PlainText text={m.content} />
               </li>
             ))}
             {pending ? (
@@ -200,30 +223,25 @@ export function AssistantChat() {
         <div ref={bottomRef} />
       </div>
 
+      {createdGameId ? (
+        <Notice tone="ok" role="status">
+          Jogo criado.{" "}
+          <Link href={`/games/${createdGameId}`} className="font-semibold underline">
+            Abrir jogo
+          </Link>
+        </Notice>
+      ) : null}
+
       {draftAction?.type === "create_game_draft" ? (
-        <div className="rounded-2xl bg-surface p-4 shadow-[var(--shadow-card)] ring-1 ring-brand/20">
-          <p className="font-display text-lg font-semibold">Rascunho de jogo</p>
-          <ul className="mt-2 space-y-1 text-sm text-muted">
-            {formatDraftSummary(draftAction.payload).map((line) => (
-              <li key={line}>{line}</li>
-            ))}
-          </ul>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Button
-              onClick={() => void onConfirmDraft()}
-              disabled={creating || pending}
-            >
-              {creating ? "A criar…" : "Criar jogo"}
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => setDraftAction(null)}
-              disabled={creating}
-            >
-              Cancelar
-            </Button>
-          </div>
-        </div>
+        <DraftCard
+          action={draftAction}
+          canCreate={canCreate}
+          creating={creating}
+          pending={pending}
+          onConfirm={() => void onConfirmDraft()}
+          onEdit={onEditDraft}
+          onCancel={() => setDraftAction(null)}
+        />
       ) : null}
 
       {error ? (
@@ -255,6 +273,95 @@ export function AssistantChat() {
           Enviar
         </Button>
       </form>
+    </div>
+  );
+}
+
+function DraftCard({
+  action,
+  canCreate,
+  creating,
+  pending,
+  onConfirm,
+  onEdit,
+  onCancel,
+}: {
+  action: CreateGameDraftAction;
+  canCreate: boolean;
+  creating: boolean;
+  pending: boolean;
+  onConfirm: () => void;
+  onEdit: () => void;
+  onCancel: () => void;
+}) {
+  const d = action.payload;
+  const sport = d.sport ?? "football";
+  const when = d.startsAt ? formatWhen(d.startsAt) : null;
+  const slots = d.slots ?? SPORTS[sport].slots;
+  const total = d.totalPriceCents ?? 0;
+  const perPerson = sharePerPlayerCents(total, slots);
+
+  return (
+    <div
+      data-testid="assistant-draft-card"
+      className="rounded-2xl bg-surface p-4 shadow-[var(--shadow-card)] ring-1 ring-brand/20"
+    >
+      <p className="font-display text-lg font-semibold">Rascunho de jogo</p>
+      <dl className="mt-3 grid gap-2 text-sm">
+        <Row label="Título" value={d.title} />
+        <Row label="Desporto" value={SPORTS[sport].label} />
+        {when ? (
+          <>
+            <Row label="Dia" value={`${when.weekday}, ${when.date}`} />
+            <Row label="Hora" value={when.hour} />
+          </>
+        ) : (
+          <Row label="Quando" value={null} />
+        )}
+        <Row label="Local" value={d.location} />
+        <Row label="Vagas" value={d.slots != null ? String(d.slots) : null} />
+        <Row
+          label="Suplentes"
+          value={d.subs != null ? String(d.subs) : null}
+        />
+        <Row label="Custo total" value={formatEuros(total)} />
+        <Row label="Custo por pessoa" value={formatEuros(perPerson)} />
+      </dl>
+      {action.missingFields.length > 0 ? (
+        <p className="mt-3 text-sm text-warn" role="status">
+          Falta: {action.missingFields.join(", ")}. Completa com Editar ou
+          responde no chat.
+        </p>
+      ) : null}
+      {action.needsVenue ? (
+        <p className="mt-2 text-sm text-muted">
+          Há vários campos possíveis — escolhe um em Editar.
+        </p>
+      ) : null}
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button
+          data-testid="assistant-draft-create"
+          onClick={onConfirm}
+          disabled={!canCreate || pending}
+        >
+          {creating ? "A criar…" : "Criar jogo"}
+        </Button>
+        <Button variant="secondary" onClick={onEdit} disabled={creating}>
+          Editar
+        </Button>
+        <Button variant="ghost" onClick={onCancel} disabled={creating}>
+          Cancelar
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function Row({ label, value }: { label: string; value: string | null | undefined }) {
+  return (
+    <div className="flex flex-wrap gap-x-2">
+      <dt className="font-medium text-ink">{label}:</dt>
+      <dd className="text-muted">{value?.trim() ? value : "—"}</dd>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { AttendanceModule } from '../attendance/attendance.module.js';
 import { GamesModule } from '../games/games.module.js';
+import { GroupsModule } from '../groups/groups.module.js';
 import { ParticipationsModule } from '../participations/participations.module.js';
 import { ProfilesModule } from '../profiles/profiles.module.js';
 import { VenuesModule } from '../venues/venues.module.js';
@@ -16,6 +17,7 @@ import { AssistantTools } from './assistant-tools.js';
     VenuesModule,
     ProfilesModule,
     AttendanceModule,
+    GroupsModule,
   ],
   controllers: [AiController],
   providers: [AiService, AssistantService, AssistantTools],
