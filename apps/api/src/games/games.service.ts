@@ -43,6 +43,7 @@ import {
   cleanMatchSummary,
   MATCH_SUMMARY_SYSTEM,
 } from '../ai/match-summary.js';
+import { PlayerRatingsService } from '../ratings/player-ratings.service.js';
 import { assertGameAccess } from './game-access.js';
 
 /** 12 hex = 48 bits: curto para o link/QR e impossível de adivinhar à força (ver game-access.ts). */
@@ -60,6 +61,7 @@ export class GamesService {
     private readonly groups: GroupsService,
     private readonly push: PushService,
     private readonly ai: AiService,
+    private readonly playerRatings: PlayerRatingsService,
   ) {}
 
   /** O campo escolhido tem de existir (senão a FK dava erro 500). */
@@ -288,6 +290,14 @@ export class GamesService {
       if (changed) game.summary = null;
       if (game.status === 'open') game.status = 'done';
       await manager.save(game);
+      if (changed) {
+        await this.playerRatings.applyGameResult(manager, {
+          gameId: id,
+          sport: game.sport,
+          scoreA: input.scoreA,
+          scoreB: input.scoreB,
+        });
+      }
     });
     return this.participations.publish(id);
   }

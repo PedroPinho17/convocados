@@ -7,6 +7,8 @@ import {
   Participation,
   PushToken,
   Rating,
+  PlayerRating,
+  RatingHistory,
   TeamAssignment,
   AiUsage,
   PasswordReset,
@@ -30,6 +32,7 @@ import { GroupsSportsVenues1795770000000 } from './migrations/1795770000000-Grou
 import { UserVenues1795780000000 } from './migrations/1795780000000-UserVenues.js';
 import { UserProfile1795790000000 } from './migrations/1795790000000-UserProfile.js';
 import { GameResultSummary1795800000000 } from './migrations/1795800000000-GameResultSummary.js';
+import { PlayerEloRating1795810000000 } from './migrations/1795810000000-PlayerEloRating.js';
 
 export const entities = [
   User,
@@ -38,6 +41,8 @@ export const entities = [
   Participation,
   PushToken,
   Rating,
+  PlayerRating,
+  RatingHistory,
   TeamAssignment,
   AiUsage,
   PasswordReset,
@@ -61,6 +66,7 @@ export const migrations = [
   UserVenues1795780000000,
   UserProfile1795790000000,
   GameResultSummary1795800000000,
+  PlayerEloRating1795810000000,
 ];
 
 try {

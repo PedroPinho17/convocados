@@ -340,7 +340,78 @@ export const generateTeamsSchema = z.object({
 });
 export type GenerateTeamsInput = z.input<typeof generateTeamsSchema>;
 
-/** Peso do prior Bayesian (C): com poucas avaliações a força fica perto da média do grupo. */
+/** Rating Elo inicial. */
+export const ELO_DEFAULT = 1000;
+
+/** Probabilidade de A ganhar a B (Elo clássico). */
+export function expectedScore(ratingA: number, ratingB: number): number {
+  return 1 / (1 + 10 ** ((ratingB - ratingA) / 400));
+}
+
+/** K=32 nos primeiros 10 jogos contados; depois 20. */
+export function eloKFactor(gamesCounted: number): number {
+  return gamesCounted < 10 ? 32 : 20;
+}
+
+/** Multiplicador opcional pela diferença de golos, máximo 1.5. */
+export function goalDiffMultiplier(scoreA: number, scoreB: number): number {
+  const d = Math.abs(scoreA - scoreB);
+  if (d === 0) return 1;
+  return Math.min(1.5, Math.sqrt(d));
+}
+
+/** Variação Elo arredondada ao inteiro mais próximo. */
+export function eloDelta(opts: {
+  expected: number;
+  score: 0 | 0.5 | 1;
+  gamesCounted: number;
+  goalDiffMult?: number;
+}): number {
+  const k = eloKFactor(opts.gamesCounted);
+  const g = opts.goalDiffMult ?? 1;
+  return Math.round(k * g * (opts.score - opts.expected));
+}
+
+/** Elo (~1000) → escala 1–5 das equipas equilibradas. */
+export function eloToSkill(rating: number): number {
+  return roundStrength(Math.min(5, Math.max(1, 1 + (rating - 800) / 200)));
+}
+
+/**
+ * Mistura Elo com a força Bayesiana enquanto há menos de 5 jogos contados.
+ */
+export function combineTeamSkill(
+  eloRating: number,
+  gamesCounted: number,
+  bayesian: number,
+): number {
+  const eloSkill = eloToSkill(eloRating);
+  if (gamesCounted >= 5) return eloSkill;
+  const w = gamesCounted / 5;
+  return roundStrength(w * eloSkill + (1 - w) * bayesian);
+}
+
+export type PlayerRatingDto = {
+  sport: string;
+  rating: number;
+  gamesCounted: number;
+  updatedAt: string;
+};
+
+export type RatingHistoryPointDto = {
+  gameId: string;
+  after: number;
+  delta: number;
+  createdAt: string;
+};
+
+export type PlayerRatingHistoryDto = {
+  sport: string;
+  rating: number;
+  gamesCounted: number;
+  history: RatingHistoryPointDto[];
+};
+
 export const STRENGTH_PRIOR_WEIGHT = 3;
 /** Sem avaliações no grupo, o prior é 3 (nota neutra). */
 export const DEFAULT_STRENGTH_PRIOR = 3;

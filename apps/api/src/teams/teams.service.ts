@@ -8,6 +8,8 @@ import { DataSource, In } from 'typeorm';
 import { Participation, TeamAssignment, User } from '@convocados/db';
 import {
   balanceTeams,
+  combineTeamSkill,
+  ELO_DEFAULT,
   type GameDetailDto,
   type PreferredPosition,
 } from '@convocados/shared';
@@ -16,6 +18,7 @@ import {
   ParticipationsService,
 } from '../participations/participations.service.js';
 import { RatingsService } from '../ratings/ratings.service.js';
+import { PlayerRatingsService } from '../ratings/player-ratings.service.js';
 
 const asPosition = (v: string | null): PreferredPosition | null => {
   if (v === 'GK' || v === 'DEF' || v === 'MID' || v === 'FWD' || v === 'ANY') {
@@ -29,6 +32,7 @@ export class TeamsService {
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly ratings: RatingsService,
+    private readonly playerRatings: PlayerRatingsService,
     private readonly participations: ParticipationsService,
   ) {}
 
@@ -64,15 +68,23 @@ export class TeamsService {
       const userIds = rows.map((r) => r.userId);
       const users = await manager.findBy(User, { id: In(userIds) });
       const userById = new Map(users.map((u) => [u.id, u]));
-      const skills = await this.ratings.strengthScores(userIds);
+      const [bayesian, elo] = await Promise.all([
+        this.ratings.strengthScores(userIds),
+        this.playerRatings.getRatings(userIds, game.sport, manager),
+      ]);
 
       const teams = balanceTeams(
         userIds.map((userId) => {
           const u = userById.get(userId);
+          const pr = elo.get(userId);
           return {
             userId,
             name: u?.name ?? 'Jogador',
-            skill: skills.get(userId) ?? 3,
+            skill: combineTeamSkill(
+              pr?.rating ?? ELO_DEFAULT,
+              pr?.gamesCounted ?? 0,
+              bayesian.get(userId) ?? 3,
+            ),
             preferredPosition: asPosition(u?.preferredPosition ?? null),
           };
         }),
