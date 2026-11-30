@@ -491,7 +491,12 @@ export class AssistantTools {
       }
     }
 
-    const defaults = await this.draftDefaults(userId, now);
+    const sportHint =
+      args.fields?.sport ??
+      (typeof (raw as { sport?: unknown }).sport === 'string'
+        ? (raw as { sport: string }).sport
+        : undefined);
+    const defaults = await this.draftDefaults(userId, now, sportHint);
     const locationHint =
       args.fields?.location ??
       (typeof (raw as { location?: unknown }).location === 'string'
@@ -531,6 +536,8 @@ export class AssistantTools {
       payload: built.payload,
       missingFields: built.missingFields,
       needsVenue: built.needsVenue || undefined,
+      venueOptions:
+        built.venueOptions.length > 0 ? built.venueOptions : undefined,
     };
 
     return {
@@ -551,6 +558,7 @@ export class AssistantTools {
   private async draftDefaults(
     userId: string,
     now: Date,
+    sportHint?: string,
   ): Promise<{ subs: number; totalPriceCents: number; sport: Sport }> {
     const mine = await this.games.listMine(userId);
     const past = mine
@@ -559,17 +567,22 @@ export class AssistantTools {
         (a, b) =>
           new Date(b.startsAt).getTime() - new Date(a.startsAt).getTime(),
       );
-    const last = past[0];
+    const wantSport =
+      sportHint && sportHint in SPORTS ? (sportHint as Sport) : undefined;
+    const similar = wantSport
+      ? past.find((g) => g.sport === wantSport)
+      : undefined;
+    const last = similar ?? past[0];
     if (!last) {
       return {
-        sport: 'football',
-        subs: SPORTS.football.subs,
+        sport: wantSport ?? 'football',
+        subs: 2,
         totalPriceCents: 0,
       };
     }
     return {
       sport: last.sport,
-      subs: last.subs,
+      subs: last.subs ?? 2,
       totalPriceCents: last.totalPriceCents,
     };
   }

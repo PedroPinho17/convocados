@@ -295,6 +295,29 @@ export default function AssistenteScreen() {
                       prev.filter((t) => !(t.kind === "draft" && t.id === item.id)),
                     )
                   }
+                  onPickVenue={(venueId, venueName) =>
+                    setThread((prev) =>
+                      prev.map((t) =>
+                        t.kind === "draft" && t.id === item.id
+                          ? {
+                              ...t,
+                              action: {
+                                ...t.action,
+                                needsVenue: false,
+                                venueOptions: undefined,
+                                payload: {
+                                  ...t.action.payload,
+                                  venueId,
+                                  venueName,
+                                  location:
+                                    t.action.payload.location || venueName,
+                                },
+                              },
+                            }
+                          : t,
+                      ),
+                    )
+                  }
                 />
               );
             }
@@ -356,6 +379,7 @@ function DraftCard({
   onConfirm,
   onEdit,
   onCancel,
+  onPickVenue,
 }: {
   action: CreateGameDraftAction;
   canCreate: boolean;
@@ -364,6 +388,7 @@ function DraftCard({
   onConfirm: () => void;
   onEdit: () => void;
   onCancel: () => void;
+  onPickVenue?: (venueId: string, venueName: string) => void;
 }) {
   const s = useThemedStyles(styles);
   const d = action.payload;
@@ -377,6 +402,7 @@ function DraftCard({
       ? `${d.venueName} (${d.location})`
       : d.venueName
     : (d.location ?? "—");
+  const venueOptions = action.venueOptions ?? [];
 
   return (
     <View style={s.draftCard}>
@@ -399,7 +425,20 @@ function DraftCard({
           com Editar ou no chat.
         </Text>
       ) : null}
-      {action.needsVenue ? (
+      {action.needsVenue && venueOptions.length > 0 && onPickVenue ? (
+        <View style={s.venuePick}>
+          <Text style={s.hint}>Escolhe o campo:</Text>
+          {venueOptions.slice(0, 3).map((v) => (
+            <Button
+              key={v.id}
+              label={v.city ? `${v.name} · ${v.city}` : v.name}
+              variant="secondary"
+              disabled={creating || pending}
+              onPress={() => onPickVenue(v.id, v.name)}
+            />
+          ))}
+        </View>
+      ) : action.needsVenue ? (
         <Text style={s.hint}>
           Há vários campos possíveis — escolhe um em Editar.
         </Text>
@@ -408,7 +447,7 @@ function DraftCard({
         <Button
           label={creating ? "A criar…" : "Criar jogo"}
           onPress={onConfirm}
-          disabled={!canCreate || pending}
+          disabled={!canCreate || pending || Boolean(action.needsVenue)}
           loading={creating}
         />
         <Button label="Editar" variant="secondary" onPress={onEdit} disabled={creating} />
@@ -483,6 +522,7 @@ const styles = (c: Palette) => ({
   draftLine: { fontSize: 14, color: c.muted, marginBottom: 2 },
   warn: { fontSize: 14, color: c.warn, marginTop: 8 },
   hint: { fontSize: 14, color: c.muted, marginTop: 6 },
+  venuePick: { gap: 8, marginTop: 10 },
   draftActions: { gap: 8, marginTop: 12 },
   errorWrap: { paddingHorizontal: 16, paddingBottom: 8 },
   composer: {

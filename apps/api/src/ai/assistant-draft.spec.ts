@@ -93,6 +93,7 @@ describe('buildAssistantDraft', () => {
     });
     expect(many.needsVenue).toBe(true);
     expect(many.payload.venueId).toBeNull();
+    expect(many.venueOptions).toHaveLength(2);
   });
 
   it('rejeita dia passado e marca startsAt em falta', () => {

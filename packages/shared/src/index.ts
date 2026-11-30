@@ -662,12 +662,21 @@ export function formatAssistantMissingFields(
     .join(", ");
 }
 
+export const assistantVenueOptionSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string().min(1).max(120),
+  city: z.string().max(80).nullable(),
+});
+export type AssistantVenueOption = z.infer<typeof assistantVenueOptionSchema>;
+
 export const createGameDraftActionSchema = z.object({
   type: z.literal("create_game_draft"),
   payload: parsedGameDraftSchema,
   missingFields: z.array(assistantDraftMissingFieldSchema).default([]),
-  /** Vários campos possíveis: o utilizador deve escolher no formulário. */
+  /** Vários campos possíveis: o utilizador deve escolher no formulário ou no cartão. */
   needsVenue: z.boolean().optional(),
+  /** Até 3 campos para escolher no cartão sem ir a Editar. */
+  venueOptions: z.array(assistantVenueOptionSchema).max(3).optional(),
 });
 export type CreateGameDraftAction = z.infer<typeof createGameDraftActionSchema>;
 

@@ -161,6 +161,19 @@ export function AssistantChat() {
     }
   }
 
+  function updateDraft(
+    draftId: string,
+    mutate: (action: CreateGameDraftAction) => CreateGameDraftAction,
+  ) {
+    setThread((prev) =>
+      prev.map((t) =>
+        t.kind === "draft" && t.id === draftId
+          ? { ...t, action: mutate(t.action) }
+          : t,
+      ),
+    );
+  }
+
   async function onConfirmDraft(draftId: string, action: CreateGameDraftAction) {
     if (action.missingFields.length > 0) return;
     const inputGame = draftToCreateInput(action.payload);
@@ -271,6 +284,19 @@ export function AssistantChat() {
                       onConfirm={() => void onConfirmDraft(item.id, item.action)}
                       onEdit={() => onEditDraft(item.action)}
                       onCancel={() => onCancelDraft(item.id)}
+                      onPickVenue={(venueId, venueName) =>
+                        updateDraft(item.id, (a) => ({
+                          ...a,
+                          needsVenue: false,
+                          venueOptions: undefined,
+                          payload: {
+                            ...a.payload,
+                            venueId,
+                            venueName,
+                            location: a.payload.location || venueName,
+                          },
+                        }))
+                      }
                     />
                   </li>
                 );
@@ -366,6 +392,7 @@ function DraftCard({
   onConfirm,
   onEdit,
   onCancel,
+  onPickVenue,
 }: {
   action: CreateGameDraftAction;
   canCreate: boolean;
@@ -374,6 +401,7 @@ function DraftCard({
   onConfirm: () => void;
   onEdit: () => void;
   onCancel: () => void;
+  onPickVenue?: (venueId: string, venueName: string) => void;
 }) {
   const d = action.payload;
   const sport = d.sport ?? "football";
@@ -386,6 +414,7 @@ function DraftCard({
       ? `${d.venueName} (${d.location})`
       : d.venueName
     : d.location;
+  const venueOptions = action.venueOptions ?? [];
 
   return (
     <div
@@ -420,7 +449,24 @@ function DraftCard({
           com Editar ou responde no chat.
         </p>
       ) : null}
-      {action.needsVenue ? (
+      {action.needsVenue && venueOptions.length > 0 && onPickVenue ? (
+        <div className="mt-3 flex flex-col gap-2">
+          <p className="text-sm text-muted">Escolhe o campo:</p>
+          <div className="flex flex-wrap gap-2">
+            {venueOptions.slice(0, 3).map((v) => (
+              <Button
+                key={v.id}
+                type="button"
+                variant="secondary"
+                disabled={creating || pending}
+                onClick={() => onPickVenue(v.id, v.name)}
+              >
+                {v.city ? `${v.name} · ${v.city}` : v.name}
+              </Button>
+            ))}
+          </div>
+        </div>
+      ) : action.needsVenue ? (
         <p className="mt-2 text-sm text-muted">
           Há vários campos possíveis — escolhe um em Editar.
         </p>
@@ -429,7 +475,7 @@ function DraftCard({
         <Button
           data-testid="assistant-draft-create"
           onClick={onConfirm}
-          disabled={!canCreate || pending}
+          disabled={!canCreate || pending || Boolean(action.needsVenue)}
         >
           {creating ? "A criar…" : "Criar jogo"}
         </Button>

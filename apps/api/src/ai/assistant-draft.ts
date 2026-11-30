@@ -4,6 +4,7 @@ import {
   createGameSchema,
   sportSchema,
   type AssistantDraftMissingField,
+  type AssistantVenueOption,
   type ParsedGameDraft,
   type Sport,
 } from '@convocados/shared';
@@ -85,6 +86,7 @@ export type BuiltDraft = {
   payload: ParsedGameDraft;
   missingFields: AssistantDraftMissingField[];
   needsVenue: boolean;
+  venueOptions: AssistantVenueOption[];
   /** Pronto para createGameSchema quando missingFields está vazio. */
   createInput: z.infer<typeof createGameSchema> | null;
 };
@@ -187,11 +189,17 @@ export function buildAssistantDraft(opts: {
   let venueId = fields.venueId ?? null;
   let venueName: string | undefined;
   let needsVenue = false;
+  let venueOptions: AssistantVenueOption[] = [];
   if (!venueId && location && opts.venues.length === 1) {
     venueId = opts.venues[0]!.id;
     venueName = opts.venues[0]!.name;
   } else if (!venueId && opts.venues.length > 1) {
     needsVenue = true;
+    venueOptions = opts.venues.slice(0, 3).map((v) => ({
+      id: v.id,
+      name: v.name,
+      city: v.city,
+    }));
   } else if (venueId) {
     venueName = opts.venues.find((v) => v.id === venueId)?.name;
   }
@@ -261,5 +269,5 @@ export function buildAssistantDraft(opts: {
     }
   }
 
-  return { payload, missingFields, needsVenue, createInput };
+  return { payload, missingFields, needsVenue, venueOptions, createInput };
 }
