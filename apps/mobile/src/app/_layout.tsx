@@ -34,6 +34,7 @@ export default function RootLayout() {
         <Stack.Screen name="games/[id]" options={{ title: "Jogo", headerBackTitle: "Jogos" }} />
         <Stack.Screen name="profile" options={{ title: "Perfil", headerBackTitle: "Jogos" }} />
         <Stack.Screen name="players/[id]" options={{ title: "Jogador", headerBackTitle: "Voltar" }} />
+        <Stack.Screen name="assistente" options={{ title: "Assistente", headerBackTitle: "Jogos" }} />
         <Stack.Screen name="settings" options={{ title: "Definições", headerBackTitle: "Jogos" }} />
         <Stack.Screen name="groups/index" options={{ title: "Grupos", headerBackTitle: "Jogos" }} />
         <Stack.Screen name="groups/[id]" options={{ title: "Grupo", headerBackTitle: "Grupos" }} />

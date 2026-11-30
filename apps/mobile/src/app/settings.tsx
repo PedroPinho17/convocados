@@ -108,6 +108,11 @@ export default function SettingsScreen() {
 
         <Card>
           <Button
+            label="Assistente"
+            variant="secondary"
+            onPress={() => router.push("/assistente")}
+          />
+          <Button
             label="O meu perfil"
             variant="secondary"
             onPress={() => router.push("/profile")}

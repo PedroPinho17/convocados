@@ -42,6 +42,9 @@ export default function GamesScreen() {
     navigation.setOptions({
       headerRight: () => (
         <View style={{ flexDirection: "row", gap: 14, alignItems: "center" }}>
+          <Pressable onPress={() => router.push("/assistente")} hitSlop={10} accessibilityRole="link">
+            <Text style={s.headerLink}>Assistente</Text>
+          </Pressable>
           <Pressable onPress={() => router.push("/profile")} hitSlop={10} accessibilityRole="link">
             <Text style={s.headerLink}>Perfil</Text>
           </Pressable>
