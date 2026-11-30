@@ -142,4 +142,23 @@ describe('buildAssistantDraft', () => {
     expect(built.payload.groupName).toBe('Amigos');
     expect(built.createInput?.groupId).toBe(GROUP);
   });
+
+  it('groupName sem match → sem groupName no payload e nota a pedir o grupo', () => {
+    const built = buildAssistantDraft({
+      raw: {
+        location: 'Romariz',
+        day: 'sexta',
+        time: '21h',
+        slots: 10,
+      },
+      now: MON,
+      defaults,
+      venues: [],
+      groupId: null,
+      groupName: 'Inexistente',
+    });
+    expect(built.payload.groupId).toBeNull();
+    expect(built.payload.groupName).toBeUndefined();
+    expect(built.payload.notes).toMatch(/Não encontrei o grupo Inexistente/);
+  });
 });

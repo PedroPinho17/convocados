@@ -205,7 +205,11 @@ export function buildAssistantDraft(opts: {
   }
 
   const groupId = opts.groupId ?? null;
-  const groupName = opts.groupName ?? fields.groupName ?? asString(m.groupName);
+  const attemptedGroupName =
+    opts.groupName ?? fields.groupName ?? asString(m.groupName);
+  if (attemptedGroupName && !groupId) {
+    notesParts.push(`Não encontrei o grupo ${attemptedGroupName}.`);
+  }
 
   const payload: ParsedGameDraft = {
     title,
@@ -217,7 +221,7 @@ export function buildAssistantDraft(opts: {
     sport,
     venueId,
     groupId,
-    ...(groupName ? { groupName } : {}),
+    ...(groupId && opts.groupName ? { groupName: opts.groupName } : {}),
     ...(venueName ? { venueName } : {}),
   };
   if (notesParts.length > 0) {

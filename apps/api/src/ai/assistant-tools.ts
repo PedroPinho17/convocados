@@ -527,7 +527,7 @@ export class AssistantTools {
       defaults,
       venues,
       groupId: matched?.id ?? null,
-      groupName: matched?.name ?? groupName ?? null,
+      groupName: matched?.name ?? null,
       fields: args.fields,
     });
 
