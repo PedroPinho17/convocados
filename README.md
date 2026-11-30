@@ -99,14 +99,24 @@ Safety: at most 4 tool calls per request; tool arguments validated with Zod; no 
 private data are sent to the LLM; answers in pt-PT (or English if the user writes in English). Tool names and
 latency are logged, never message contents.
 
+### Player ratings (Elo)
+
+When the organiser saves a match result (`PATCH /games/:id/result`) and teams A/B exist, each
+player’s competitive Elo (default 1000, per sport) is updated in the same transaction: team rating
+is the mean of its players, expected score uses the classic 400-scale formula, K is 32 for the
+first 10 counted games then 20, with an optional goal-difference multiplier capped at 1.5.
+Editing a result reverts the previous deltas for that game before applying the new ones
+(`player_rating` + `rating_history`). `GET /users/:id/rating-history?sport=` returns public-safe
+numbers and dates for the profile chart.
+
 ### Balanced teams
 
-Strength is a Bayesian average of ratings received in games that have already kicked off
-(`(sum + prior×3) / (count + 3)`), so players with few ratings stay near the group average.
-The organiser’s “Gerar equipas equilibradas” runs a snake draft, then local search (swaps) to
-minimise the strength gap; preferred positions (at most one GK per team, spread DEF/MID/FWD)
-are soft preferences only. “Gerar outra vez” uses a new seed for a different but still balanced
-split. Everyone in the game room sees the result in real time.
+Team skill blends Elo (mapped to the 1–5 scale) with the Bayesian peer average
+(`(sum + prior×3) / (count + 3)`); with fewer than 5 counted Elo games the blend leans on
+Bayesian strength. The organiser’s “Gerar equipas equilibradas” runs a snake draft, then local
+search (swaps) to minimise the strength gap; preferred positions (at most one GK per team, spread
+DEF/MID/FWD) are soft preferences only. “Gerar outra vez” uses a new seed for a different but still
+balanced split. Everyone in the game room sees the result in real time.
 
 Android app via Expo; iPhone users use the web app (no App Store fee).
 

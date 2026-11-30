@@ -100,10 +100,20 @@ Segurança: no máximo 4 chamadas a ferramentas por pedido; argumentos validados
 tokens nem dados privados de outros utilizadores ao LLM; respostas em pt-PT (ou inglês se a pergunta for em inglês).
 Registam-se o nome da ferramenta e a latência, nunca o conteúdo das mensagens.
 
+### Rating dos jogadores (Elo)
+
+Quando o organizador grava o resultado (`PATCH /games/:id/result`) e há equipas A/B, o Elo
+competitivo de cada jogador (1000 por defeito, por desporto) actualiza-se na mesma transação: o
+rating da equipa é a média dos jogadores, a expectativa usa a fórmula clássica (escala 400), K é
+32 nos primeiros 10 jogos contados e depois 20, com um multiplicador opcional pela diferença de
+golos (máximo 1,5). Editar o resultado reverte os deltas desse jogo antes de aplicar os novos
+(`player_rating` + `rating_history`). `GET /users/:id/rating-history?sport=` devolve números e
+datas seguros para o gráfico do perfil.
+
 ### Equipas equilibradas
 
-A força é uma média Bayesian das avaliações recebidas em jogos já começados
-(`(soma + prior×3) / (n + 3)`), para quem tem poucas notas ficar perto da média do grupo.
+A força das equipas mistura o Elo (na escala 1–5) com a média Bayesian das avaliações de pares
+(`(soma + prior×3) / (n + 3)`); com menos de 5 jogos Elo contados, pesa mais a Bayesiana.
 O botão «Gerar equipas equilibradas» faz um snake draft e depois pesquisa local (trocas) para
 minimizar a diferença de força; as posições preferidas (no máximo um GR por equipa, espalhar
 DEF/MID/FWD) são só preferências suaves. «Gerar outra vez» usa uma semente nova para outra
