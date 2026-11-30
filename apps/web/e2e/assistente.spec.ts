@@ -133,7 +133,9 @@ test("assistente: cartão de rascunho com resposta simulada", async ({ page }) =
   const create = page.getByTestId("assistant-draft-create");
   await expect(create).toBeEnabled();
   await create.click();
-  await expect(page.getByText("Jogo criado.")).toBeVisible();
+  await expect(page.getByTestId("assistant-success-card")).toBeVisible();
+  await expect(page.getByText("Jogo criado")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Abrir jogo" })).toBeVisible();
   expect(createdBody).toEqual({
     title: payload.title,
     location: payload.location,

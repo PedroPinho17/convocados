@@ -169,7 +169,7 @@ export function Page({
   className,
 }: {
   children: ReactNode;
-  width?: "narrow" | "wide";
+  width?: "narrow" | "chat" | "wide";
   className?: string;
 }) {
   return (
@@ -177,7 +177,11 @@ export function Page({
       id="main"
       className={cn(
         "mx-auto flex w-full flex-1 flex-col gap-6 px-4 py-6 sm:px-6 sm:py-10",
-        width === "narrow" ? "max-w-md" : "max-w-6xl",
+        width === "narrow"
+          ? "max-w-md"
+          : width === "chat"
+            ? "max-w-[720px]"
+            : "max-w-6xl",
         className,
       )}
     >

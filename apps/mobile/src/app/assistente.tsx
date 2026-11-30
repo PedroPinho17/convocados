@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  FlatList,
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  ScrollView,
   Text,
   TextInput,
   View,
@@ -23,16 +23,32 @@ import {
 } from "@convocados/shared";
 import { ApiError, askAssistant, createGame } from "../lib/api";
 import { setPendingDraft } from "../lib/pending-draft";
-import { Button, Card, Notice } from "../components/ui";
+import { Button, Notice } from "../components/ui";
 import { radius, usePalette, useThemedStyles, type Palette } from "../lib/theme";
 
-type ChatMessage = AssistantMessageInput & { id: string };
+type TextMessage = AssistantMessageInput & { id: string; kind: "text" };
+
+type DraftMessage = {
+  id: string;
+  kind: "draft";
+  action: CreateGameDraftAction;
+};
+
+type SuccessMessage = {
+  id: string;
+  kind: "success";
+  gameId: string;
+  title: string;
+  startsAt: string;
+};
+
+type ThreadItem = TextMessage | DraftMessage | SuccessMessage;
 
 const EXAMPLES = [
-  "Como estão as minhas estatísticas este mês?",
-  "Quais são os meus próximos jogos?",
-  "Procura um pavilhão no Porto",
-  "Marca um jogo sexta às 21h em Romariz para 10",
+  "Quantos jogos fiz este mês?",
+  "Quem falta pagar no próximo jogo?",
+  "Marca um jogo sexta às 21h",
+  "Campos perto de Romariz",
 ];
 
 function draftToCreateInput(draft: ParsedGameDraft): CreateGameInput | null {
@@ -77,59 +93,68 @@ function plainText(text: string) {
 export default function AssistenteScreen() {
   const s = useThemedStyles(styles);
   const c = usePalette();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [thread, setThread] = useState<ThreadItem[]>([]);
   const [input, setInput] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [draftAction, setDraftAction] = useState<CreateGameDraftAction | null>(
-    null,
-  );
   const [creating, setCreating] = useState(false);
-  const [createdGameId, setCreatedGameId] = useState<string | null>(null);
-  const scrollRef = useRef<{
-    scrollTo: (opts: { y: number; animated?: boolean }) => void;
-  } | null>(null);
-  const endY = useRef(0);
+  const listRef = useRef<FlatList<ThreadItem> | null>(null);
   const idSeq = useRef(0);
   const nextId = (prefix: string) => {
     idSeq.current += 1;
     return `${prefix}-${idSeq.current}`;
   };
 
+  const started = thread.length > 0;
+  const activeDraft = [...thread]
+    .reverse()
+    .find((t): t is DraftMessage => t.kind === "draft");
+
   useEffect(() => {
+    if (!started) return;
     const t = setTimeout(() => {
-      scrollRef.current?.scrollTo({ y: Math.max(0, endY.current), animated: true });
+      listRef.current?.scrollToEnd({ animated: true });
     }, 50);
     return () => clearTimeout(t);
-  }, [messages, draftAction, pending, error, createdGameId]);
+  }, [thread, pending, error, started]);
 
   async function send(text: string) {
     const content = text.trim();
     if (!content || pending) return;
 
     setError(null);
-    setDraftAction(null);
-    setCreatedGameId(null);
-    const userMsg: ChatMessage = {
+    const userMsg: TextMessage = {
       id: nextId("u"),
+      kind: "text",
       role: "user",
       content: content.slice(0, 500),
     };
-    const next = [...messages, userMsg].slice(-20);
-    setMessages(next);
+    const withoutDraft = thread.filter((t) => t.kind !== "draft");
+    const nextThread = [...withoutDraft, userMsg].slice(-40);
+    setThread(nextThread);
     setInput("");
     setPending(true);
 
+    const history = nextThread
+      .filter((t): t is TextMessage => t.kind === "text")
+      .map(({ role, content: body }) => ({ role, content: body }))
+      .slice(-20);
+
     try {
-      const res = await askAssistant({
-        messages: next.map(({ role, content: body }) => ({ role, content: body })),
-      });
-      setMessages((prev) => [
-        ...prev,
-        { id: nextId("a"), role: "assistant", content: res.reply },
-      ]);
+      const res = await askAssistant({ messages: history });
+      const items: ThreadItem[] = [
+        {
+          id: nextId("a"),
+          kind: "text",
+          role: "assistant",
+          content: res.reply,
+        },
+      ];
       const draft = res.actions?.find((a) => a.type === "create_game_draft");
-      setDraftAction(draft ?? null);
+      if (draft) {
+        items.push({ id: nextId("d"), kind: "draft", action: draft });
+      }
+      setThread((prev) => [...prev, ...items]);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         router.replace("/login");
@@ -145,9 +170,9 @@ export default function AssistenteScreen() {
     }
   }
 
-  async function onConfirmDraft() {
-    if (!draftAction || draftAction.missingFields.length > 0) return;
-    const inputGame = draftToCreateInput(draftAction.payload);
+  async function onConfirmDraft(draftId: string, action: CreateGameDraftAction) {
+    if (action.missingFields.length > 0) return;
+    const inputGame = draftToCreateInput(action.payload);
     if (!inputGame) {
       setError("Faltam dados no rascunho. Usa Editar para completar.");
       return;
@@ -160,8 +185,19 @@ export default function AssistenteScreen() {
     setError(null);
     try {
       const game = await createGame(inputGame);
-      setDraftAction(null);
-      setCreatedGameId(game.id);
+      setThread((prev) =>
+        prev.map((t) =>
+          t.kind === "draft" && t.id === draftId
+            ? {
+                id: nextId("s"),
+                kind: "success" as const,
+                gameId: game.id,
+                title: game.title,
+                startsAt: game.startsAt,
+              }
+            : t,
+        ),
+      );
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Não foi possível criar o jogo.",
@@ -171,15 +207,14 @@ export default function AssistenteScreen() {
     }
   }
 
-  function onEditDraft() {
-    if (!draftAction) return;
-    setPendingDraft(draftAction.payload);
+  function onEditDraft(action: CreateGameDraftAction) {
+    setPendingDraft(action.payload);
     router.push("/games");
   }
 
   const canCreate =
-    Boolean(draftAction) &&
-    (draftAction?.missingFields.length ?? 1) === 0 &&
+    Boolean(activeDraft) &&
+    (activeDraft?.action.missingFields.length ?? 1) === 0 &&
     !creating;
 
   return (
@@ -188,90 +223,109 @@ export default function AssistenteScreen() {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
       keyboardVerticalOffset={Platform.OS === "ios" ? 88 : 0}
     >
-      <ScrollView
-        ref={(node) => {
-          scrollRef.current = node;
-        }}
-        style={{ flex: 1 }}
-        contentContainerStyle={s.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        onContentSizeChange={(_w, h) => {
-          endY.current = h;
-        }}
-      >
-        {messages.length === 0 ? (
-          <View style={s.intro}>
-            <Text style={s.title}>Pergunta ao Convocados</Text>
-            <Text style={s.subtitle}>
-              Estatísticas, jogos, campos ou um rascunho de convocatória.
-            </Text>
-            <View style={s.chips}>
-              {EXAMPLES.map((q) => (
-                <Pressable
-                  key={q}
-                  disabled={pending}
-                  onPress={() => void send(q)}
-                  style={s.chip}
-                  accessibilityRole="button"
-                >
-                  <Text style={s.chipText}>{q}</Text>
-                </Pressable>
-              ))}
-            </View>
-          </View>
-        ) : (
-          <View style={s.thread}>
-            {messages.map((m) => (
-              <View
-                key={m.id}
-                style={[
-                  s.bubble,
-                  m.role === "user" ? s.bubbleUser : s.bubbleAssistant,
-                ]}
+      {!started ? (
+        <View style={s.empty}>
+          <Text style={s.intro}>
+            Estatísticas, jogos, campos ou um rascunho — em linguagem simples.
+          </Text>
+          <View style={s.chips}>
+            {EXAMPLES.map((q) => (
+              <Pressable
+                key={q}
+                disabled={pending}
+                onPress={() => void send(q)}
+                style={s.chip}
+                accessibilityRole="button"
               >
-                <Text
-                  style={
-                    m.role === "user" ? s.bubbleUserText : s.bubbleAssistantText
-                  }
-                >
-                  {plainText(m.content)}
-                </Text>
-              </View>
+                <Text style={s.chipText}>{q}</Text>
+              </Pressable>
             ))}
-            {pending ? (
+          </View>
+        </View>
+      ) : (
+        <FlatList
+          ref={(node) => {
+            listRef.current = node;
+          }}
+          style={{ flex: 1 }}
+          contentContainerStyle={s.listContent}
+          data={thread}
+          keyExtractor={(item) => item.id}
+          keyboardShouldPersistTaps="handled"
+          ListFooterComponent={
+            pending ? (
               <View style={[s.bubble, s.bubbleAssistant]}>
                 <ActivityIndicator color={c.brand} />
+                <Text style={s.typing}>A pensar…</Text>
               </View>
-            ) : null}
-          </View>
-        )}
+            ) : null
+          }
+          renderItem={({ item }) => {
+            if (item.kind === "text") {
+              return (
+                <View
+                  style={[
+                    s.bubble,
+                    item.role === "user" ? s.bubbleUser : s.bubbleAssistant,
+                  ]}
+                >
+                  <Text
+                    style={
+                      item.role === "user"
+                        ? s.bubbleUserText
+                        : s.bubbleAssistantText
+                    }
+                  >
+                    {plainText(item.content)}
+                  </Text>
+                </View>
+              );
+            }
+            if (item.kind === "draft") {
+              return (
+                <DraftCard
+                  action={item.action}
+                  canCreate={canCreate && activeDraft?.id === item.id}
+                  creating={creating}
+                  pending={pending}
+                  onConfirm={() => void onConfirmDraft(item.id, item.action)}
+                  onEdit={() => onEditDraft(item.action)}
+                  onCancel={() =>
+                    setThread((prev) =>
+                      prev.filter((t) => !(t.kind === "draft" && t.id === item.id)),
+                    )
+                  }
+                />
+              );
+            }
+            const when = formatWhen(item.startsAt);
+            return (
+              <View style={s.successCard}>
+                <Text style={s.draftTitle}>Jogo criado</Text>
+                <Text style={s.draftLine}>{item.title}</Text>
+                <Text style={s.draftLine}>
+                  {when.weekday}, {when.date} · {when.hour}
+                </Text>
+                <Button
+                  label="Abrir jogo"
+                  onPress={() =>
+                    router.push({
+                      pathname: "/games/[id]",
+                      params: { id: item.gameId },
+                    })
+                  }
+                />
+              </View>
+            );
+          }}
+        />
+      )}
 
-        {createdGameId ? (
-          <Card>
-            <Text style={s.draftTitle}>Jogo criado.</Text>
-            <Button
-              label="Abrir jogo"
-              onPress={() =>
-                router.push({ pathname: "/games/[id]", params: { id: createdGameId } })
-              }
-            />
-          </Card>
-        ) : null}
-
-        {draftAction?.type === "create_game_draft" ? (
-          <DraftCard
-            action={draftAction}
-            canCreate={canCreate}
-            creating={creating}
-            pending={pending}
-            onConfirm={() => void onConfirmDraft()}
-            onEdit={onEditDraft}
-            onCancel={() => setDraftAction(null)}
-          />
-        ) : null}
-
-        {error ? <Notice tone="danger" text={error} /> : null}
-      </ScrollView>
+      {error ? (
+        <View style={s.errorWrap}>
+          <Notice tone="danger" text={error} />
+        </View>
+      ) : null}
 
       <View style={[s.composer, { borderTopColor: c.line, backgroundColor: c.surface }]}>
         <TextInput
@@ -285,7 +339,7 @@ export default function AssistenteScreen() {
           style={[s.input, { color: c.ink, borderColor: c.line, backgroundColor: c.canvas }]}
         />
         <Button
-          label="Enviar"
+          label={pending ? "A enviar…" : "Enviar"}
           onPress={() => void send(input)}
           disabled={pending || !input.trim()}
         />
@@ -325,7 +379,7 @@ function DraftCard({
     : (d.location ?? "—");
 
   return (
-    <Card>
+    <View style={s.draftCard}>
       <Text style={s.draftTitle}>Rascunho de jogo</Text>
       <Text style={s.draftLine}>Título: {d.title ?? "—"}</Text>
       <Text style={s.draftLine}>Desporto: {SPORTS[sport].label}</Text>
@@ -360,17 +414,15 @@ function DraftCard({
         <Button label="Editar" variant="secondary" onPress={onEdit} disabled={creating} />
         <Button label="Cancelar" variant="ghost" onPress={onCancel} disabled={creating} />
       </View>
-    </Card>
+    </View>
   );
 }
 
 const styles = (c: Palette) => ({
   root: { flex: 1 },
-  scrollContent: { padding: 16, paddingBottom: 24, gap: 16, flexGrow: 1 },
-  intro: { gap: 10, marginTop: 8 },
-  title: { fontSize: 24, fontWeight: "700" as const, color: c.ink },
-  subtitle: { fontSize: 15, color: c.muted, lineHeight: 22 },
-  chips: { gap: 8, marginTop: 8 },
+  empty: { flex: 1, padding: 16, gap: 12, justifyContent: "flex-end" as const },
+  intro: { fontSize: 15, color: c.muted, lineHeight: 22 },
+  chips: { gap: 8 },
   chip: {
     borderRadius: 999,
     borderWidth: 1,
@@ -380,12 +432,13 @@ const styles = (c: Palette) => ({
     paddingVertical: 10,
   },
   chipText: { color: c.ink, fontSize: 14 },
-  thread: { gap: 10 },
+  listContent: { padding: 16, paddingBottom: 12, gap: 10 },
   bubble: {
     maxWidth: "92%" as const,
     borderRadius: radius.lg,
     paddingHorizontal: 14,
     paddingVertical: 10,
+    marginBottom: 4,
   },
   bubbleUser: {
     alignSelf: "flex-end" as const,
@@ -396,14 +449,42 @@ const styles = (c: Palette) => ({
     backgroundColor: c.surface,
     borderWidth: 1,
     borderColor: c.line,
+    flexDirection: "row" as const,
+    alignItems: "center" as const,
+    gap: 8,
   },
   bubbleUserText: { color: c.brandInk, fontSize: 15, lineHeight: 21 },
   bubbleAssistantText: { color: c.ink, fontSize: 15, lineHeight: 21 },
+  typing: { color: c.muted, fontSize: 14 },
+  draftCard: {
+    alignSelf: "flex-start" as const,
+    width: "100%" as const,
+    maxWidth: 420,
+    backgroundColor: c.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: c.brand,
+    padding: 14,
+    marginBottom: 4,
+  },
+  successCard: {
+    alignSelf: "flex-start" as const,
+    width: "100%" as const,
+    maxWidth: 420,
+    backgroundColor: c.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: c.brand,
+    padding: 14,
+    gap: 6,
+    marginBottom: 4,
+  },
   draftTitle: { fontSize: 17, fontWeight: "700" as const, color: c.ink, marginBottom: 6 },
   draftLine: { fontSize: 14, color: c.muted, marginBottom: 2 },
   warn: { fontSize: 14, color: c.warn, marginTop: 8 },
   hint: { fontSize: 14, color: c.muted, marginTop: 6 },
   draftActions: { gap: 8, marginTop: 12 },
+  errorWrap: { paddingHorizontal: 16, paddingBottom: 8 },
   composer: {
     borderTopWidth: 1,
     padding: 12,

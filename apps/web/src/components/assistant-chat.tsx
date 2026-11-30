@@ -18,13 +18,29 @@ import { ApiError, askAssistant, createGame } from "@/lib/api";
 import { stashAssistantDraft } from "@/lib/assistant-draft";
 import { Button, Notice, cn, inputClass } from "@/components/ui";
 
-type ChatMessage = AssistantMessageInput & { id: string };
+type TextMessage = AssistantMessageInput & { id: string; kind: "text" };
+
+type DraftMessage = {
+  id: string;
+  kind: "draft";
+  action: CreateGameDraftAction;
+};
+
+type SuccessMessage = {
+  id: string;
+  kind: "success";
+  gameId: string;
+  title: string;
+  startsAt: string;
+};
+
+type ThreadItem = TextMessage | DraftMessage | SuccessMessage;
 
 const EXAMPLES = [
-  "Como estão as minhas estatísticas este mês?",
-  "Quais são os meus próximos jogos?",
-  "Procura um pavilhão no Porto",
-  "Marca um jogo sexta às 21h em Romariz para 10",
+  "Quantos jogos fiz este mês?",
+  "Quem falta pagar no próximo jogo?",
+  "Marca um jogo sexta às 21h",
+  "Campos perto de Romariz",
 ];
 
 function draftToCreateInput(draft: ParsedGameDraft): CreateGameInput | null {
@@ -72,15 +88,11 @@ function PlainText({ text }: { text: string }) {
 
 export function AssistantChat() {
   const router = useRouter();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [thread, setThread] = useState<ThreadItem[]>([]);
   const [input, setInput] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [draftAction, setDraftAction] = useState<CreateGameDraftAction | null>(
-    null,
-  );
   const [creating, setCreating] = useState(false);
-  const [createdGameId, setCreatedGameId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const idSeq = useRef(0);
   const nextId = (prefix: string) => {
@@ -88,37 +100,52 @@ export function AssistantChat() {
     return `${prefix}-${idSeq.current}`;
   };
 
+  const started = thread.length > 0;
+  const activeDraft = [...thread]
+    .reverse()
+    .find((t): t is DraftMessage => t.kind === "draft");
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages, draftAction, pending, error, createdGameId]);
+  }, [thread, pending, error]);
 
   async function send(text: string) {
     const content = text.trim();
     if (!content || pending) return;
 
     setError(null);
-    setDraftAction(null);
-    setCreatedGameId(null);
-    const userMsg: ChatMessage = {
+    const userMsg: TextMessage = {
       id: nextId("u"),
+      kind: "text",
       role: "user",
       content: content.slice(0, 500),
     };
-    const next = [...messages, userMsg].slice(-20);
-    setMessages(next);
+    const withoutDraft = thread.filter((t) => t.kind !== "draft");
+    const nextThread = [...withoutDraft, userMsg].slice(-40);
+    setThread(nextThread);
     setInput("");
     setPending(true);
 
+    const history = nextThread
+      .filter((t): t is TextMessage => t.kind === "text")
+      .map(({ role, content: c }) => ({ role, content: c }))
+      .slice(-20);
+
     try {
-      const res = await askAssistant({
-        messages: next.map(({ role, content: c }) => ({ role, content: c })),
-      });
-      setMessages((prev) => [
-        ...prev,
-        { id: nextId("a"), role: "assistant", content: res.reply },
-      ]);
+      const res = await askAssistant({ messages: history });
+      const items: ThreadItem[] = [
+        {
+          id: nextId("a"),
+          kind: "text",
+          role: "assistant",
+          content: res.reply,
+        },
+      ];
       const draft = res.actions?.find((a) => a.type === "create_game_draft");
-      setDraftAction(draft ?? null);
+      if (draft) {
+        items.push({ id: nextId("d"), kind: "draft", action: draft });
+      }
+      setThread((prev) => [...prev, ...items]);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         router.replace("/login?next=%2Fassistente");
@@ -134,10 +161,9 @@ export function AssistantChat() {
     }
   }
 
-  async function onConfirmDraft() {
-    if (!draftAction || draftAction.type !== "create_game_draft") return;
-    if (draftAction.missingFields.length > 0) return;
-    const inputGame = draftToCreateInput(draftAction.payload);
+  async function onConfirmDraft(draftId: string, action: CreateGameDraftAction) {
+    if (action.missingFields.length > 0) return;
+    const inputGame = draftToCreateInput(action.payload);
     if (!inputGame) {
       setError("Faltam dados no rascunho. Usa Editar para completar.");
       return;
@@ -150,8 +176,19 @@ export function AssistantChat() {
     setError(null);
     try {
       const game = await createGame(inputGame);
-      setDraftAction(null);
-      setCreatedGameId(game.id);
+      setThread((prev) =>
+        prev.map((t) =>
+          t.kind === "draft" && t.id === draftId
+            ? {
+                id: nextId("s"),
+                kind: "success" as const,
+                gameId: game.id,
+                title: game.title,
+                startsAt: game.startsAt,
+              }
+            : t,
+        ),
+      );
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Não foi possível criar o jogo.",
@@ -161,34 +198,36 @@ export function AssistantChat() {
     }
   }
 
-  function onEditDraft() {
-    if (!draftAction) return;
-    stashAssistantDraft(draftAction.payload);
+  function onEditDraft(action: CreateGameDraftAction) {
+    stashAssistantDraft(action.payload);
     router.push("/games");
   }
 
-  const missing = draftAction?.missingFields ?? [];
-  const canCreate = Boolean(draftAction) && missing.length === 0 && !creating;
+  function onCancelDraft(draftId: string) {
+    setThread((prev) => prev.filter((t) => !(t.kind === "draft" && t.id === draftId)));
+  }
+
+  const canCreate =
+    Boolean(activeDraft) &&
+    (activeDraft?.action.missingFields.length ?? 1) === 0 &&
+    !creating;
 
   return (
-    <div className="flex min-h-[min(70vh,640px)] flex-col gap-4">
+    <div className="flex flex-col overflow-hidden rounded-2xl bg-[linear-gradient(165deg,var(--wash-cream),var(--wash-sage)_55%,var(--surface))] ring-1 ring-ink/5">
       <div
-        className="relative flex-1 overflow-y-auto rounded-2xl bg-[linear-gradient(165deg,var(--wash-cream),var(--wash-sage)_55%,var(--surface))] p-3 ring-1 ring-ink/5 sm:p-4"
+        className={cn(
+          "overflow-y-auto p-3 sm:p-4",
+          started ? "max-h-[60vh]" : "min-h-[12rem]",
+        )}
         role="log"
         aria-live="polite"
         aria-relevant="additions"
       >
-        {messages.length === 0 ? (
-          <div className="flex h-full flex-col justify-end gap-4">
-            <div>
-              <p className="font-display text-xl font-semibold text-ink sm:text-2xl">
-                Pergunta ao Convocados
-              </p>
-              <p className="mt-1 max-w-md text-sm text-muted">
-                Estatísticas, jogos, campos ou um rascunho de convocatória — em
-                linguagem simples.
-              </p>
-            </div>
+        {!started ? (
+          <div className="flex flex-col gap-4 py-2">
+            <p className="max-w-md text-sm text-muted">
+              Estatísticas, jogos, campos ou um rascunho — em linguagem simples.
+            </p>
             <div className="flex flex-wrap gap-2">
               {EXAMPLES.map((q) => (
                 <button
@@ -205,22 +244,72 @@ export function AssistantChat() {
           </div>
         ) : (
           <ul className="flex flex-col gap-3">
-            {messages.map((m) => (
-              <li
-                key={m.id}
-                className={cn(
-                  "max-w-[92%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed sm:max-w-[80%]",
-                  m.role === "user"
-                    ? "ml-auto bg-brand text-brand-ink"
-                    : "mr-auto bg-surface text-ink shadow-[var(--shadow-soft)] ring-1 ring-ink/5",
-                )}
-              >
-                <PlainText text={m.content} />
-              </li>
-            ))}
+            {thread.map((item) => {
+              if (item.kind === "text") {
+                return (
+                  <li
+                    key={item.id}
+                    className={cn(
+                      "max-w-[92%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed sm:max-w-[80%]",
+                      item.role === "user"
+                        ? "ml-auto bg-brand text-brand-ink"
+                        : "mr-auto bg-surface text-ink shadow-[var(--shadow-soft)] ring-1 ring-ink/5",
+                    )}
+                  >
+                    <PlainText text={item.content} />
+                  </li>
+                );
+              }
+              if (item.kind === "draft") {
+                return (
+                  <li key={item.id} className="mr-auto w-full max-w-[min(100%,28rem)]">
+                    <DraftCard
+                      action={item.action}
+                      canCreate={canCreate && activeDraft?.id === item.id}
+                      creating={creating}
+                      pending={pending}
+                      onConfirm={() => void onConfirmDraft(item.id, item.action)}
+                      onEdit={() => onEditDraft(item.action)}
+                      onCancel={() => onCancelDraft(item.id)}
+                    />
+                  </li>
+                );
+              }
+              const when = formatWhen(item.startsAt);
+              return (
+                <li
+                  key={item.id}
+                  className="mr-auto w-full max-w-[min(100%,28rem)] rounded-2xl bg-surface p-4 text-sm shadow-[var(--shadow-soft)] ring-1 ring-brand/20"
+                  data-testid="assistant-success-card"
+                >
+                  <p className="font-display text-base font-semibold">Jogo criado</p>
+                  <p className="mt-1 font-medium text-ink">{item.title}</p>
+                  <p className="text-muted">
+                    {when.weekday}, {when.date} · {when.hour}
+                  </p>
+                  <Link
+                    href={`/games/${item.gameId}`}
+                    className="mt-3 inline-block font-semibold text-brand-strong underline"
+                  >
+                    Abrir jogo
+                  </Link>
+                </li>
+              );
+            })}
             {pending ? (
               <li className="mr-auto rounded-2xl bg-surface px-3.5 py-2.5 text-sm text-muted shadow-[var(--shadow-soft)] ring-1 ring-ink/5">
-                A pensar…
+                <span className="inline-flex items-center gap-1.5" aria-label="A pensar">
+                  <span className="size-1.5 animate-pulse rounded-full bg-muted" />
+                  <span
+                    className="size-1.5 animate-pulse rounded-full bg-muted"
+                    style={{ animationDelay: "120ms" }}
+                  />
+                  <span
+                    className="size-1.5 animate-pulse rounded-full bg-muted"
+                    style={{ animationDelay: "240ms" }}
+                  />
+                  <span className="ml-1">A pensar…</span>
+                </span>
               </li>
             ) : null}
           </ul>
@@ -228,35 +317,16 @@ export function AssistantChat() {
         <div ref={bottomRef} />
       </div>
 
-      {createdGameId ? (
-        <Notice tone="ok" role="status">
-          Jogo criado.{" "}
-          <Link href={`/games/${createdGameId}`} className="font-semibold underline">
-            Abrir jogo
-          </Link>
-        </Notice>
-      ) : null}
-
-      {draftAction?.type === "create_game_draft" ? (
-        <DraftCard
-          action={draftAction}
-          canCreate={canCreate}
-          creating={creating}
-          pending={pending}
-          onConfirm={() => void onConfirmDraft()}
-          onEdit={onEditDraft}
-          onCancel={() => setDraftAction(null)}
-        />
-      ) : null}
-
       {error ? (
-        <Notice tone="danger" role="alert">
-          {error}
-        </Notice>
+        <div className="px-3 pb-2 sm:px-4">
+          <Notice tone="danger" role="alert">
+            {error}
+          </Notice>
+        </div>
       ) : null}
 
       <form
-        className="flex flex-col gap-2 sm:flex-row sm:items-end"
+        className="sticky bottom-0 flex flex-col gap-2 border-t border-ink/5 bg-surface/95 p-3 backdrop-blur sm:flex-row sm:items-end sm:p-4"
         onSubmit={(e) => {
           e.preventDefault();
           void send(input);
@@ -267,6 +337,12 @@ export function AssistantChat() {
           <textarea
             value={input}
             onChange={(e) => setInput(e.target.value.slice(0, 500))}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void send(input);
+              }
+            }}
             rows={2}
             maxLength={500}
             disabled={pending}
@@ -275,7 +351,7 @@ export function AssistantChat() {
           />
         </label>
         <Button type="submit" disabled={pending || !input.trim()} className="sm:mb-0.5">
-          Enviar
+          {pending ? "A enviar…" : "Enviar"}
         </Button>
       </form>
     </div>

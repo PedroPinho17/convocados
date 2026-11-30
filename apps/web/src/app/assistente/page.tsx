@@ -8,7 +8,7 @@ export default function AssistentePage() {
   return (
     <>
       <AppNav />
-      <Page width="narrow">
+      <Page width="chat">
         <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">
           Assistente
         </h1>
