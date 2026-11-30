@@ -181,7 +181,9 @@ export function AssistantChat() {
       setError("Faltam dados no rascunho. Usa Editar para completar.");
       return;
     }
-    if (Date.parse(inputGame.startsAt) <= Date.now()) {
+    const startsMs = Date.parse(inputGame.startsAt);
+    const nowMs = Date.parse(new Date().toISOString());
+    if (startsMs <= nowMs) {
       setError("A data do jogo já passou. Usa Editar para escolher outra.");
       return;
     }

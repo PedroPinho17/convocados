@@ -4,6 +4,7 @@ import {
   type PlayerProfileDto,
 } from "@convocados/shared";
 import { Badge, Card, CardTitle } from "@/components/ui";
+import { PlayerRatingCard } from "@/components/player-rating-card";
 
 function formatGameDate(iso: string) {
   return new Date(iso).toLocaleString("pt-PT", {
@@ -45,6 +46,8 @@ export function PlayerProfileView({ profile }: { profile: PlayerProfileDto }) {
         </div>
         {profile.bio ? <p className="mt-4 text-sm text-muted whitespace-pre-wrap">{profile.bio}</p> : null}
       </Card>
+
+      <PlayerRatingCard userId={profile.id} />
 
       <Card>
         <CardTitle>Estatísticas</CardTitle>
