@@ -82,6 +82,23 @@ then copy or share it on WhatsApp. Separately, a lightweight logistic model in t
 show-up for confirmed players from history (show-up rate, lead time, weekday, hour, group games)
 and flags when the expected turnout may not fill the slots.
 
+### AI assistant (tool calling)
+
+**Pergunta ao Convocados** (`POST /ai/assistant`, web `/assistente`, mobile Assistente screen) uses the
+same Groq free-tier model (`llama-3.3-70b-versatile`), API key, daily quota and rate limits as paste-to-form.
+The model may call these tools (each runs as the signed-in user and reuses existing services/permission checks):
+
+- `get_my_stats` — games played, W/D/L, team goals when known, show-up rate
+- `list_my_games` — upcoming or past games
+- `get_game_details` — players, teams, result; payment flags only for the organiser
+- `who_has_not_paid` — organiser only
+- `find_venues` — venue search by query/city
+- `draft_game` — returns a `create_game_draft` action only; never creates the game (client confirms via the normal create endpoint)
+
+Safety: at most 4 tool calls per request; tool arguments validated with Zod; no emails, tokens or other users’
+private data are sent to the LLM; answers in pt-PT (or English if the user writes in English). Tool names and
+latency are logged, never message contents.
+
 ### Balanced teams
 
 Strength is a Bayesian average of ratings received in games that have already kicked off

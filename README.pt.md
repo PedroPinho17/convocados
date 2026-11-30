@@ -82,6 +82,24 @@ quota) e copiar ou partilhar no WhatsApp. À parte, um modelo logístico leve na
 comparecimento dos confirmados a partir do histórico (taxa de presença, antecedência, dia, hora,
 jogos do grupo) e avisa se o jogo pode não encher.
 
+### Assistente com IA (tool calling)
+
+**Pergunta ao Convocados** (`POST /ai/assistant`, web `/assistente`, ecrã Assistente no telemóvel) usa o
+mesmo modelo Groq gratuito (`llama-3.3-70b-versatile`), a mesma chave, quota diária e limites de pedidos
+que o «colar mensagem». O modelo pode chamar estas ferramentas (cada uma corre como o utilizador autenticado
+e reutiliza os serviços e as regras de permissão já existentes):
+
+- `get_my_stats` — jogos, V/E/D, golos da equipa quando conhecidos, taxa de presença
+- `list_my_games` — jogos próximos ou passados
+- `get_game_details` — jogadores, equipas, resultado; flags de pagamento só para o organizador
+- `who_has_not_paid` — só o organizador
+- `find_venues` — pesquisa de campos por texto/cidade
+- `draft_game` — devolve só uma ação `create_game_draft`; nunca cria o jogo (o cliente confirma no endpoint normal)
+
+Segurança: no máximo 4 chamadas a ferramentas por pedido; argumentos validados com Zod; nunca se enviam emails,
+tokens nem dados privados de outros utilizadores ao LLM; respostas em pt-PT (ou inglês se a pergunta for em inglês).
+Registam-se o nome da ferramenta e a latência, nunca o conteúdo das mensagens.
+
 ### Equipas equilibradas
 
 A força é uma média Bayesian das avaliações recebidas em jogos já começados
