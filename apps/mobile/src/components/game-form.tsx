@@ -80,7 +80,9 @@ export function GameForm({ game, draft, groups = [], groupId: fixedGroupId, subm
   const totalPriceCents = Math.round((Number(totalEuros.replace(",", ".")) || 0) * 100);
 
   const creating = !game;
-  const [groupId, setGroupId] = useState<string>(fixedGroupId ?? "");
+  const [groupId, setGroupId] = useState<string>(
+    fixedGroupId ?? initial.groupId ?? "",
+  );
 
   /** Escolher um grupo traz o desporto dele (o padel da empresa é padel). */
   function changeGroup(id: string) {

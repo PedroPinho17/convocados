@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -11,6 +13,7 @@ import { router } from "expo-router";
 import {
   SPORTS,
   createGameSchema,
+  formatAssistantMissingFields,
   formatEuros,
   sharePerPlayerCents,
   type CreateGameDraftAction,
@@ -149,6 +152,10 @@ export default function AssistenteScreen() {
       setError("Faltam dados no rascunho. Usa Editar para completar.");
       return;
     }
+    if (Date.parse(inputGame.startsAt) <= Date.now()) {
+      setError("A data do jogo já passou. Usa Editar para escolher outra.");
+      return;
+    }
     setCreating(true);
     setError(null);
     try {
@@ -176,7 +183,11 @@ export default function AssistenteScreen() {
     !creating;
 
   return (
-    <View style={[s.root, { backgroundColor: c.canvas }]}>
+    <KeyboardAvoidingView
+      style={[s.root, { backgroundColor: c.canvas }]}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      keyboardVerticalOffset={Platform.OS === "ios" ? 88 : 0}
+    >
       <ScrollView
         ref={(node) => {
           scrollRef.current = node;
@@ -279,7 +290,7 @@ export default function AssistenteScreen() {
           disabled={pending || !input.trim()}
         />
       </View>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -304,9 +315,14 @@ function DraftCard({
   const d = action.payload;
   const sport = d.sport ?? "football";
   const when = d.startsAt ? formatWhen(d.startsAt) : null;
-  const slots = d.slots ?? SPORTS[sport].slots;
   const total = d.totalPriceCents ?? 0;
-  const perPerson = sharePerPlayerCents(total, slots);
+  const perPerson =
+    d.slots != null ? formatEuros(sharePerPlayerCents(total, d.slots)) : "—";
+  const venueLabel = d.venueName
+    ? d.location && d.location !== d.venueName
+      ? `${d.venueName} (${d.location})`
+      : d.venueName
+    : (d.location ?? "—");
 
   return (
     <Card>
@@ -317,14 +333,21 @@ function DraftCard({
         Dia: {when ? `${when.weekday}, ${when.date}` : "—"}
       </Text>
       <Text style={s.draftLine}>Hora: {when?.hour ?? "—"}</Text>
-      <Text style={s.draftLine}>Local: {d.location ?? "—"}</Text>
+      <Text style={s.draftLine}>Local: {venueLabel}</Text>
+      <Text style={s.draftLine}>Grupo: {d.groupName ?? "—"}</Text>
       <Text style={s.draftLine}>Vagas: {d.slots ?? "—"}</Text>
       <Text style={s.draftLine}>Suplentes: {d.subs ?? "—"}</Text>
       <Text style={s.draftLine}>Custo total: {formatEuros(total)}</Text>
-      <Text style={s.draftLine}>Custo por pessoa: {formatEuros(perPerson)}</Text>
+      <Text style={s.draftLine}>Custo por pessoa: {perPerson}</Text>
       {action.missingFields.length > 0 ? (
         <Text style={s.warn}>
-          Falta: {action.missingFields.join(", ")}. Completa com Editar ou no chat.
+          Falta: {formatAssistantMissingFields(action.missingFields)}. Completa
+          com Editar ou no chat.
+        </Text>
+      ) : null}
+      {action.needsVenue ? (
+        <Text style={s.hint}>
+          Há vários campos possíveis — escolhe um em Editar.
         </Text>
       ) : null}
       <View style={s.draftActions}>
@@ -379,6 +402,7 @@ const styles = (c: Palette) => ({
   draftTitle: { fontSize: 17, fontWeight: "700" as const, color: c.ink, marginBottom: 6 },
   draftLine: { fontSize: 14, color: c.muted, marginBottom: 2 },
   warn: { fontSize: 14, color: c.warn, marginTop: 8 },
+  hint: { fontSize: 14, color: c.muted, marginTop: 6 },
   draftActions: { gap: 8, marginTop: 12 },
   composer: {
     borderTopWidth: 1,

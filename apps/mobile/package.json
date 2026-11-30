@@ -52,7 +52,8 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "lint": "expo lint",
-    "typecheck": "expo customize tsconfig.json && tsc --noEmit",
+    "gen:typed-routes": "node ./scripts/ensure-typed-routes.mjs",
+    "typecheck": "node ./scripts/ensure-typed-routes.mjs && tsc --noEmit",
     "test": "jest",
     "test:cov": "jest --coverage",
     "eas-build-post-install": "cd ../.. && pnpm --filter @convocados/shared build"
