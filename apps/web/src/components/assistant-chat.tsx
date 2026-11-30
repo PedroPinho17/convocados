@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   SPORTS,
   createGameSchema,
+  formatAssistantMissingFields,
   formatEuros,
   sharePerPlayerCents,
   type CreateGameDraftAction,
@@ -139,6 +140,10 @@ export function AssistantChat() {
     const inputGame = draftToCreateInput(draftAction.payload);
     if (!inputGame) {
       setError("Faltam dados no rascunho. Usa Editar para completar.");
+      return;
+    }
+    if (Date.parse(inputGame.startsAt) <= Date.now()) {
+      setError("A data do jogo já passou. Usa Editar para escolher outra.");
       return;
     }
     setCreating(true);
@@ -297,9 +302,14 @@ function DraftCard({
   const d = action.payload;
   const sport = d.sport ?? "football";
   const when = d.startsAt ? formatWhen(d.startsAt) : null;
-  const slots = d.slots ?? SPORTS[sport].slots;
   const total = d.totalPriceCents ?? 0;
-  const perPerson = sharePerPlayerCents(total, slots);
+  const perPerson =
+    d.slots != null ? formatEuros(sharePerPlayerCents(total, d.slots)) : null;
+  const venueLabel = d.venueName
+    ? d.location && d.location !== d.venueName
+      ? `${d.venueName} (${d.location})`
+      : d.venueName
+    : d.location;
 
   return (
     <div
@@ -318,19 +328,20 @@ function DraftCard({
         ) : (
           <Row label="Quando" value={null} />
         )}
-        <Row label="Local" value={d.location} />
+        <Row label="Local" value={venueLabel} />
+        <Row label="Grupo" value={d.groupName} />
         <Row label="Vagas" value={d.slots != null ? String(d.slots) : null} />
         <Row
           label="Suplentes"
           value={d.subs != null ? String(d.subs) : null}
         />
         <Row label="Custo total" value={formatEuros(total)} />
-        <Row label="Custo por pessoa" value={formatEuros(perPerson)} />
+        <Row label="Custo por pessoa" value={perPerson} />
       </dl>
       {action.missingFields.length > 0 ? (
         <p className="mt-3 text-sm text-warn" role="status">
-          Falta: {action.missingFields.join(", ")}. Completa com Editar ou
-          responde no chat.
+          Falta: {formatAssistantMissingFields(action.missingFields)}. Completa
+          com Editar ou responde no chat.
         </p>
       ) : null}
       {action.needsVenue ? (

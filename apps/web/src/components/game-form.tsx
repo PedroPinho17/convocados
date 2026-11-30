@@ -45,7 +45,9 @@ export function GameForm({ game, draft, groups = [], groupId: fixedGroupId, subm
   const [day, setDay] = useState(initial.startsAt.slice(0, 10));
   const [time, setTime] = useState(initial.startsAt.slice(11, 16));
   const [sport, setSport] = useState<Sport>(initial.sport);
-  const [groupId, setGroupId] = useState<string>(fixedGroupId ?? "");
+  const [groupId, setGroupId] = useState<string>(
+    fixedGroupId ?? initial.groupId ?? "",
+  );
   const [slots, setSlots] = useState(initial.slots);
   const [subs, setSubs] = useState(initial.subs);
   const [totalEuros, setTotalEuros] = useState(initial.totalEuros);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { startTransition, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { CreateGameInput, GameDto, GroupDto, ParsedGameDraft } from "@convocados/shared";
@@ -18,9 +18,10 @@ export default function GamesPage() {
   const [loaded, setLoaded] = useState<{ games: GameDto[]; at: number } | null>(null);
   const [groups, setGroups] = useState<GroupDto[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [assistantDraft] = useState<ParsedGameDraft | null>(() =>
-    typeof window === "undefined" ? null : takeAssistantDraft(),
+  const [assistantDraft, setAssistantDraft] = useState<ParsedGameDraft | null>(
+    null,
   );
+  const [draftKey, setDraftKey] = useState(0);
   const games = loaded?.games ?? null;
 
   const onLoadError = useCallback(
@@ -47,6 +48,15 @@ export default function GamesPage() {
       cancelled = true;
     };
   }, [onLoadError]);
+
+  useEffect(() => {
+    const draft = takeAssistantDraft();
+    if (!draft) return;
+    startTransition(() => {
+      setAssistantDraft(draft);
+      setDraftKey((k) => k + 1);
+    });
+  }, []);
 
   async function onCreate(input: CreateGameInput) {
     await createGame(input);
@@ -129,6 +139,7 @@ export default function GamesPage() {
           <Card className="lg:sticky lg:top-20">
             <CardTitle>Novo jogo</CardTitle>
             <NewGame
+              key={draftKey}
               onCreate={onCreate}
               groups={groups}
               initialDraft={assistantDraft}

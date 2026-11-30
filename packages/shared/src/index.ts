@@ -616,6 +616,10 @@ export const parsedGameDraftSchema = gameFieldsSchema.partial().extend({
   notes: z.string().max(500).optional(),
   /** Grupo opcional ao criar a partir do assistente. */
   groupId: z.string().uuid().nullable().optional(),
+  /** Nome do grupo (só apresentação no cartão). */
+  groupName: z.string().max(60).optional(),
+  /** Nome do campo (só apresentação no cartão). */
+  venueName: z.string().max(120).optional(),
 });
 export type ParsedGameDraft = z.infer<typeof parsedGameDraftSchema>;
 
@@ -635,6 +639,28 @@ export const assistantDraftMissingFieldSchema = z.enum([
 export type AssistantDraftMissingField = z.infer<
   typeof assistantDraftMissingFieldSchema
 >;
+
+/** Rótulos pt-PT para missingFields no cartão do assistente. */
+export const ASSISTANT_DRAFT_FIELD_LABELS: Record<
+  AssistantDraftMissingField,
+  string
+> = {
+  title: "título",
+  location: "local",
+  startsAt: "dia e hora",
+  slots: "vagas",
+  subs: "suplentes",
+  totalPriceCents: "custo",
+  sport: "desporto",
+};
+
+export function formatAssistantMissingFields(
+  fields: readonly AssistantDraftMissingField[],
+): string {
+  return fields
+    .map((f) => ASSISTANT_DRAFT_FIELD_LABELS[f] ?? f)
+    .join(", ");
+}
 
 export const createGameDraftActionSchema = z.object({
   type: z.literal("create_game_draft"),
@@ -683,6 +709,7 @@ export function initialGameForm(
     totalEuros: (src.totalPriceCents ?? 3000) / 100,
     sport,
     venueId: src.venueId ?? null,
+    groupId: src.groupId ?? null,
   };
 }
 
