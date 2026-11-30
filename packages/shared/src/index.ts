@@ -589,6 +589,24 @@ export const parseGameMessageSchema = z.object({
 });
 export type ParseGameMessageInput = z.infer<typeof parseGameMessageSchema>;
 
+/** POST /ai/assistant — chat com tool calling (máx. ~10 turnos, 500 chars/msg). */
+export const assistantMessageSchema = z.object({
+  role: z.enum(["user", "assistant"]),
+  content: z.string().trim().min(1).max(500),
+});
+export const assistantRequestSchema = z.object({
+  messages: z
+    .array(assistantMessageSchema)
+    .min(1)
+    .max(20)
+    .refine(
+      (msgs) => msgs.filter((m) => m.role === "user").length <= 10,
+      "No máximo 10 mensagens tuas por pedido.",
+    ),
+});
+export type AssistantMessageInput = z.infer<typeof assistantMessageSchema>;
+export type AssistantRequestInput = z.infer<typeof assistantRequestSchema>;
+
 /**
  * O que a IA deve devolver. Campos opcionais: se falhar parcialmente,
  * o formulário preenche o que houver e o resto fica manual.
@@ -598,6 +616,19 @@ export const parsedGameDraftSchema = gameFieldsSchema.partial().extend({
   notes: z.string().max(500).optional(),
 });
 export type ParsedGameDraft = z.infer<typeof parsedGameDraftSchema>;
+
+export const assistantActionSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("create_game_draft"),
+    payload: parsedGameDraftSchema,
+  }),
+]);
+export type AssistantAction = z.infer<typeof assistantActionSchema>;
+
+export type AssistantReplyDto = {
+  reply: string;
+  actions?: AssistantAction[];
+};
 
 export type ParseGameResultDto = {
   draft: ParsedGameDraft;

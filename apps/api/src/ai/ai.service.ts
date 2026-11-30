@@ -21,6 +21,32 @@ export type ChatOptions = {
   temperature?: number;
 };
 
+export type GroqToolCall = {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+};
+
+export type ChatMessage = {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content?: string | null;
+  tool_calls?: GroqToolCall[];
+  tool_call_id?: string;
+};
+
+export type CompleteOptions = {
+  messages: ChatMessage[];
+  tools?: unknown[];
+  toolChoice?: 'auto' | 'none' | { type: 'function'; function: { name: string } };
+  json?: boolean;
+  temperature?: number;
+};
+
+export type CompleteResult = {
+  content: string | null;
+  toolCalls?: GroqToolCall[];
+};
+
 /**
  * Pedidos à IA (Groq). A IA nunca é obrigatória: sem chave ou se falhar,
  * o resto da app continua a funcionar. A quota diária é partilhada.
@@ -70,18 +96,36 @@ export class AiService {
   }
 
   async chat(opts: ChatOptions): Promise<string> {
+    const result = await this.complete({
+      messages: [
+        { role: 'system', content: opts.system },
+        { role: 'user', content: opts.user },
+      ],
+      json: opts.json,
+      temperature: opts.temperature,
+    });
+    if (!result.content) throw new Error('Groq sem conteúdo');
+    return result.content;
+  }
+
+  /**
+   * Pedido bruto ao Groq (OpenAI-compatible), com suporte a tool calling.
+   * Não gasta quota — quem chama decide (parseGame / assistant).
+   */
+  async complete(opts: CompleteOptions): Promise<CompleteResult> {
     if (!this.apiKey) {
       throw new Error('A IA não está ligada neste servidor.');
     }
     const body: Record<string, unknown> = {
       model: this.model,
       temperature: opts.temperature ?? 0,
-      messages: [
-        { role: 'system', content: opts.system },
-        { role: 'user', content: opts.user },
-      ],
+      messages: opts.messages,
     };
-    if (opts.json !== false) {
+    if (opts.tools?.length) {
+      body.tools = opts.tools;
+      body.tool_choice = opts.toolChoice ?? 'auto';
+    }
+    if (opts.json !== false && !opts.tools?.length) {
       body.response_format = { type: 'json_object' };
     }
 
@@ -99,11 +143,19 @@ export class AiService {
       throw new Error(`Groq respondeu ${res.status}`);
     }
     const data = (await res.json()) as {
-      choices?: { message?: { content?: string } }[];
+      choices?: {
+        message?: {
+          content?: string | null;
+          tool_calls?: GroqToolCall[];
+        };
+      }[];
     };
-    const content = data.choices?.[0]?.message?.content;
-    if (!content) throw new Error('Groq sem conteúdo');
-    return content;
+    const message = data.choices?.[0]?.message;
+    if (!message) throw new Error('Groq sem conteúdo');
+    return {
+      content: message.content ?? null,
+      toolCalls: message.tool_calls,
+    };
   }
 
   async parseGame(

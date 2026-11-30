@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  assistantRequestSchema,
   createGameSchema,
   formatPlayerGameResult,
   generateTeamsSchema,
@@ -76,6 +77,27 @@ describe('schemas partilhados', () => {
     expect(setGameResultSchema.safeParse({ scoreA: 2, scoreB: 1 }).success).toBe(true);
     expect(setGameResultSchema.safeParse({ scoreA: -1, scoreB: 0 }).success).toBe(false);
     expect(setGameResultSchema.safeParse({ scoreA: 1.5, scoreB: 0 }).success).toBe(false);
+  });
+
+  it('assistantRequestSchema: limites de turnos e tamanho', () => {
+    expect(
+      assistantRequestSchema.safeParse({
+        messages: [{ role: 'user', content: 'Quem não pagou?' }],
+      }).success,
+    ).toBe(true);
+    expect(
+      assistantRequestSchema.safeParse({
+        messages: [{ role: 'user', content: 'x'.repeat(501) }],
+      }).success,
+    ).toBe(false);
+    expect(
+      assistantRequestSchema.safeParse({
+        messages: Array.from({ length: 11 }, () => ({
+          role: 'user' as const,
+          content: 'Olá',
+        })),
+      }).success,
+    ).toBe(false);
   });
 
   it('formatPlayerGameResult: V/E/D conforme a equipa', () => {
