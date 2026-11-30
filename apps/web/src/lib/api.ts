@@ -28,6 +28,8 @@ import type {
   SetGameResultInput,
   MatchSummaryDto,
   AttendanceForecastDto,
+  AssistantRequestInput,
+  AssistantReplyDto,
 } from "@convocados/shared";
 import { trackSlow } from "./slow-requests";
 
@@ -133,6 +135,9 @@ export const generateTeams = (gameId: string, input: GenerateTeamsInput = {}) =>
 
 export const parseGameMessage = (input: ParseGameMessageInput) =>
   request<ParseGameResultDto>("/ai/parse-game", json(input));
+
+export const askAssistant = (input: AssistantRequestInput) =>
+  request<AssistantReplyDto>("/ai/assistant", json(input));
 
 export const forgotPassword = (input: ForgotPasswordInput) =>
   request<void>("/auth/password/forgot", json(input));
