@@ -1,8 +1,13 @@
+import { HttpException, HttpStatus } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { DataSource } from 'typeorm';
 import type { Env } from '../config.js';
-import { AiService } from './ai.service.js';
-import { AssistantService } from './assistant.service.js';
+import { AiService, type ChatMessage } from './ai.service.js';
+import {
+  AssistantService,
+  scrubToolContent,
+  stripMarkdown,
+} from './assistant.service.js';
 import type { AssistantTools } from './assistant-tools.js';
 
 describe('AssistantService agent loop', () => {
@@ -23,6 +28,17 @@ describe('AssistantService agent loop', () => {
     return new AiService(dataSource, config);
   }
 
+  function toolCall(id: string, name = 'get_my_stats') {
+    return {
+      id,
+      type: 'function' as const,
+      function: {
+        name,
+        arguments: JSON.stringify({ period: 'month' }),
+      },
+    };
+  }
+
   it('executa um tool call e devolve a resposta final', async () => {
     const ai = makeAi();
     const run = vi.fn(async () => ({
@@ -36,16 +52,7 @@ describe('AssistantService agent loop', () => {
       if (round === 1) {
         return {
           content: null,
-          toolCalls: [
-            {
-              id: 'call_1',
-              type: 'function',
-              function: {
-                name: 'get_my_stats',
-                arguments: JSON.stringify({ period: 'month' }),
-              },
-            },
-          ],
+          toolCalls: [toolCall('call_1')],
         };
       }
       return {
@@ -103,7 +110,7 @@ describe('AssistantService agent loop', () => {
           ],
         };
       }
-      return { content: 'Preparei o rascunho. Confirma na app para criar.' };
+      return { content: 'Preparei o rascunho, confirma abaixo.' };
     });
 
     const reply = await new AssistantService(ai, tools).ask('u1', [
@@ -113,6 +120,145 @@ describe('AssistantService agent loop', () => {
     expect(reply.actions).toEqual([
       { type: 'create_game_draft', payload: draft, missingFields: [] },
     ]);
-    expect(reply.reply).toMatch(/rascunho/i);
+    expect(reply.reply).toBe('Preparei o rascunho, confirma abaixo.');
+    expect(reply.reply).not.toMatch(/abr(e|ir) a app|na app/i);
+  });
+
+  it('limite de tools: 3+3 chamadas → 4 runs e cada tool_call tem resposta', async () => {
+    const ai = makeAi();
+    const run = vi.fn(async () => ({ content: { ok: true } }));
+    const tools = { run } as unknown as AssistantTools;
+
+    let round = 0;
+    let finalThread: ChatMessage[] = [];
+    const complete = vi.spyOn(ai, 'complete').mockImplementation(async (opts) => {
+      round += 1;
+      if (round === 1) {
+        return {
+          content: null,
+          toolCalls: [toolCall('a1'), toolCall('a2'), toolCall('a3')],
+        };
+      }
+      if (round === 2) {
+        return {
+          content: null,
+          toolCalls: [toolCall('b1'), toolCall('b2'), toolCall('b3')],
+        };
+      }
+      finalThread = opts.messages;
+      expect(opts.toolChoice).toBe('none');
+      expect(opts.tools).toBeTruthy();
+      return { content: 'Cheguei ao limite de pesquisas neste pedido.' };
+    });
+
+    await new AssistantService(ai, tools).ask('u1', [
+      { role: 'user', content: 'Várias pesquisas' },
+    ]);
+
+    expect(run).toHaveBeenCalledTimes(4);
+    expect(complete).toHaveBeenCalledTimes(3);
+
+    const assistantToolIds = finalThread
+      .filter((m) => m.role === 'assistant' && m.tool_calls?.length)
+      .flatMap((m) => m.tool_calls!.map((c) => c.id));
+    const toolReplyIds = finalThread
+      .filter((m) => m.role === 'tool')
+      .map((m) => m.tool_call_id);
+    expect(new Set(toolReplyIds)).toEqual(new Set(assistantToolIds));
+    expect(assistantToolIds).toHaveLength(6);
+  });
+
+  it('quota esgotada → 429 e complete nunca é chamado', async () => {
+    const ai = makeAi();
+    vi.spyOn(ai, 'tryConsume').mockResolvedValue(null);
+    const complete = vi.spyOn(ai, 'complete');
+    const tools = { run: vi.fn() } as unknown as AssistantTools;
+
+    await expect(
+      new AssistantService(ai, tools).ask('u1', [
+        { role: 'user', content: 'Olá' },
+      ]),
+    ).rejects.toMatchObject({
+      status: HttpStatus.TOO_MANY_REQUESTS,
+    });
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it('complete() a falhar → resposta indisponível', async () => {
+    const ai = makeAi();
+    vi.spyOn(ai, 'complete').mockRejectedValue(new Error('Groq down'));
+    const tools = { run: vi.fn() } as unknown as AssistantTools;
+
+    const reply = await new AssistantService(ai, tools).ask('u1', [
+      { role: 'user', content: 'Olá' },
+    ]);
+    expect(reply.reply).toMatch(/indisponível/i);
+  });
+
+  it('o thread enviado a complete() não contém emails de tools', async () => {
+    const ai = makeAi();
+    const tools = {
+      run: vi.fn(async () => ({
+        content: { note: 'Contacta ana@example.com' },
+      })),
+    } as unknown as AssistantTools;
+
+    let round = 0;
+    let secondMessages: ChatMessage[] = [];
+    vi.spyOn(ai, 'complete').mockImplementation(async (opts) => {
+      round += 1;
+      if (round === 1) {
+        return { content: null, toolCalls: [toolCall('e1')] };
+      }
+      secondMessages = opts.messages;
+      return { content: 'Sem emails.' };
+    });
+
+    await new AssistantService(ai, tools).ask('u1', [
+      { role: 'user', content: 'Stats' },
+    ]);
+
+    const blob = JSON.stringify(secondMessages);
+    expect(blob).not.toMatch(/@/);
+    expect(blob).toContain('[redacted]');
+  });
+});
+
+describe('stripMarkdown', () => {
+  it('remove **, #, bullets, listas numeradas e emojis', () => {
+    const raw = `**Olá**\n# Título\n- item\n1. primeiro\n2) segundo\n⚽ jogo`;
+    const out = stripMarkdown(raw);
+    expect(out).not.toMatch(/\*\*/);
+    expect(out).not.toMatch(/^#/m);
+    expect(out).not.toMatch(/^[-*]\s/m);
+    expect(out).not.toMatch(/^\d+[.)]\s/m);
+    expect(out).not.toMatch(/\p{Extended_Pictographic}/u);
+    expect(out).toMatch(/Olá/);
+    expect(out).toMatch(/Título/);
+  });
+});
+
+describe('scrubToolContent', () => {
+  it('redige emails', () => {
+    expect(scrubToolContent({ email: 'a@b.co' })).toContain('[redacted]');
+    expect(scrubToolContent({ email: 'a@b.co' })).not.toContain('@');
+  });
+});
+
+describe('HttpException rethrow', () => {
+  it('não engole 429 já lançado', async () => {
+    const ai = {
+      hasApiKey: true,
+      limit: 10,
+      tryConsume: vi.fn(async () => {
+        throw new HttpException('limite', HttpStatus.TOO_MANY_REQUESTS);
+      }),
+    } as unknown as AiService;
+    const tools = { run: vi.fn() } as unknown as AssistantTools;
+    await expect(
+      new AssistantService(ai, tools).ask('u1', [
+        { role: 'user', content: 'x' },
+      ]),
+    ).rejects.toBeInstanceOf(HttpException);
   });
 });

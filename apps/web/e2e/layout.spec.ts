@@ -45,6 +45,7 @@ test("telemóvel: nomes e títulos compridos não alargam nenhuma página", asyn
     `/i/${game.inviteCode}`,
     `/g/${group.inviteCode}`,
     "/account",
+    "/assistente",
   ]) {
     await expectNoHorizontalScroll(page, url);
   }

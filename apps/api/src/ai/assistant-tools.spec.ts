@@ -130,7 +130,7 @@ describe('AssistantTools permissões', () => {
     });
     const result = await t.whoHasNotPaid(orgId, gameId);
     expect(result).toEqual({
-      unpaid: [{ name: 'Ana', userId: playerId }],
+      unpaid: [{ name: 'Ana' }],
       totalPriceCents: 3000,
     });
   });

@@ -41,6 +41,7 @@ describe('initialGameForm', () => {
       totalEuros: 30,
       sport: 'football',
       venueId: null,
+      groupId: null,
     });
   });
 
@@ -62,7 +63,17 @@ describe('initialGameForm', () => {
       totalEuros: 42.5,
       sport: 'futsal',
       venueId: null,
+      groupId: null,
     });
+  });
+
+  it('rascunho com grupo: groupId passa para o formulário', () => {
+    expect(
+      initialGameForm(null, {
+        title: 'Quinta',
+        groupId: '11111111-1111-4111-8111-111111111111',
+      }).groupId,
+    ).toBe('11111111-1111-4111-8111-111111111111');
   });
 
   it('rascunho da IA: o que veio, e o resto por defeito', () => {

@@ -8,11 +8,14 @@ import {
 const MON = new Date('2026-11-30T10:00:00.000Z');
 
 describe('parseTimePt', () => {
-  it('aceita 21h, 21:00 e 9 da noite', () => {
+  it('aceita 21h, 21:00, 9 da noite, 9h da noite, meio-dia e meia-noite', () => {
     expect(parseTimePt('21h')).toBe('21:00');
     expect(parseTimePt('21:00')).toBe('21:00');
     expect(parseTimePt('9 da noite')).toBe('21:00');
+    expect(parseTimePt('9h da noite')).toBe('21:00');
     expect(parseTimePt('9h30')).toBe('09:30');
+    expect(parseTimePt('meio-dia')).toBe('12:00');
+    expect(parseTimePt('meia-noite')).toBe('00:00');
   });
 });
 
@@ -29,6 +32,46 @@ describe('resolveRelativeWhen', () => {
     expect(lisbonClock(new Date((r as { startsAt: string }).startsAt)).weekday).toBe(
       5,
     );
+  });
+
+  it('aceita sexta-feira', () => {
+    const r = resolveRelativeWhen({ day: 'sexta-feira', time: '21h' }, MON);
+    expect(r).toMatchObject({ ok: true, date: '2026-12-04' });
+  });
+
+  it('próxima quinta a partir de segunda → 3 Dez', () => {
+    const r = resolveRelativeWhen({ day: 'próxima quinta', time: '20h' }, MON);
+    expect(r).toMatchObject({
+      ok: true,
+      date: '2026-12-03',
+      weekdayName: 'quinta',
+      startsAt: '2026-12-03T20:00:00.000Z',
+    });
+  });
+
+  it('dia desconhecido → erro', () => {
+    const r = resolveRelativeWhen({ day: 'foiadia', time: '21h' }, MON);
+    expect(r).toEqual({ ok: false, error: 'Não percebi o dia.' });
+  });
+
+  it('meio-dia', () => {
+    const r = resolveRelativeWhen({ day: 'amanhã', time: 'meio-dia' }, MON);
+    expect(r).toMatchObject({
+      ok: true,
+      date: '2026-12-01',
+      time: '12:00',
+      startsAt: '2026-12-01T12:00:00.000Z',
+    });
+  });
+
+  it('hora de verão (WEST): sábado 18h em junho → 17:00Z', () => {
+    const juneMon = new Date('2026-06-15T10:00:00.000Z');
+    const r = resolveRelativeWhen({ day: 'sábado', time: '18h' }, juneMon);
+    expect(r).toMatchObject({
+      ok: true,
+      date: '2026-06-20',
+      startsAt: '2026-06-20T17:00:00.000Z',
+    });
   });
 
   it('se hoje é sexta e a hora ainda não passou, usa hoje', () => {
