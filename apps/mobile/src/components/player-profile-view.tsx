@@ -5,6 +5,7 @@ import {
   type PlayerProfileDto,
 } from "@convocados/shared";
 import { Badge, Card, CardTitle, Muted } from "./ui";
+import { PlayerRatingCard } from "./player-rating-card";
 import { useThemedStyles, type Palette } from "../lib/theme";
 
 function formatGameDate(iso: string) {
@@ -45,6 +46,8 @@ export function PlayerProfileView({ profile }: { profile: PlayerProfileDto }) {
         </View>
         {profile.bio ? <Text style={s.bio}>{profile.bio}</Text> : null}
       </Card>
+
+      <PlayerRatingCard userId={profile.id} />
 
       <Card>
         <CardTitle>Estatísticas</CardTitle>

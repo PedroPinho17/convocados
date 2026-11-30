@@ -27,12 +27,14 @@ import type {
   GameInviteDto,
   GroupInviteDto,
   PlayerProfileDto,
+  PlayerRatingHistoryDto,
   UpdateProfileInput,
   SetGameResultInput,
   MatchSummaryDto,
   AttendanceForecastDto,
   AssistantRequestInput,
   AssistantReplyDto,
+  Sport,
 } from "@convocados/shared";
 
 import { trackSlow } from "./slow-requests";
@@ -240,3 +242,7 @@ export const updateMyProfile = (input: UpdateProfileInput) =>
   request<PlayerProfileDto>("/me/profile", json(input, "PATCH"));
 export const getPlayerProfile = (id: string) =>
   request<PlayerProfileDto>(`/users/${id}/profile`);
+export const getPlayerRatingHistory = (id: string, sport: Sport = "football") =>
+  request<PlayerRatingHistoryDto>(
+    `/users/${id}/rating-history?sport=${encodeURIComponent(sport)}`,
+  );
