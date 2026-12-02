@@ -11,11 +11,16 @@ const LINKS = [
   { href: "/games", label: "Jogos" },
   { href: "/groups", label: "Grupos" },
   { href: "/profile", label: "Perfil" },
-  { href: "/assistente", label: "Assistente" },
+  // No telemóvel não cabia (o "Sair" ia para uma 2.ª linha) e o botão flutuante
+  // "Assistente" já está em todas as páginas: o link só aparece a partir de 640 px.
+  { href: "/assistente", label: "Assistente", desktopOnly: true },
   { href: "/account", label: "Conta" },
 ];
 
-/** Barra de cima das páginas com sessão: Jogos, Grupos, Conta e Sair. */
+/** O cn não resolve conflitos: troca-se o inline-flex em vez de lhe juntar "hidden". */
+const desktopOnlyNavLinkClass = navLinkClass.replace("inline-flex", "hidden sm:inline-flex");
+
+/** Barra de cima das páginas com sessão: Jogos, Grupos, Perfil, Assistente, Conta e Sair. */
 export function AppNav() {
   const pathname = usePathname();
 
@@ -35,7 +40,10 @@ export function AppNav() {
               key={l.href}
               href={l.href}
               aria-current={active ? "page" : undefined}
-              className={cn(navLinkClass, active && "bg-brand-soft text-brand-strong")}
+              className={cn(
+                l.desktopOnly ? desktopOnlyNavLinkClass : navLinkClass,
+                active && "bg-brand-soft text-brand-strong",
+              )}
             >
               {l.label}
             </Link>
