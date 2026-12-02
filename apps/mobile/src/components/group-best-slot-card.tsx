@@ -1,15 +1,14 @@
 import { Text, View } from "react-native";
-import {
-  nextLisbonWeekdayHour,
-  type GroupBestSlotDto,
-  type ParsedGameDraft,
-} from "@convocados/shared";
+import { bestSlotDraft, type GroupBestSlotDto, type ParsedGameDraft } from "@convocados/shared";
 import { Button, Card, CardTitle, Muted } from "./ui";
 import { usePalette } from "../lib/theme";
 
 type Props = {
   data: GroupBestSlotDto | null;
   loading?: boolean;
+  /** O pedido falhou: mostra o erro e "Tentar outra vez". */
+  error?: boolean;
+  onRetry?: () => void;
   onUseSlot: (draft: ParsedGameDraft) => void;
 };
 
@@ -17,19 +16,47 @@ function pct(rate: number) {
   return `${Math.round(rate * 100)}%`;
 }
 
-export function GroupBestSlotCard({ data, loading, onUseSlot }: Props) {
+export function GroupBestSlotCard({ data, loading, error, onRetry, onUseSlot }: Props) {
   const c = usePalette();
 
-  if (loading || !data) {
+  if (loading) {
     return (
-      <Card>
-        <CardTitle>Melhor horário e campo</CardTitle>
-        <Muted>A analisar o histórico…</Muted>
-      </Card>
+      <View testID="group-best-slot-card">
+        <Card>
+          <CardTitle>Melhor horário e campo</CardTitle>
+          <Muted>A analisar o histórico…</Muted>
+        </Card>
+      </View>
     );
   }
 
-  if (!data.enoughData || !data.bestDayTime) {
+  if (error || !data) {
+    return (
+      <View testID="group-best-slot-card">
+        <Card>
+          <CardTitle>Melhor horário e campo</CardTitle>
+          <Text
+            testID="group-best-slot-error"
+            accessibilityRole="alert"
+            style={{ color: c.muted, fontSize: 14, lineHeight: 20 }}
+          >
+            Não foi possível analisar o histórico.
+          </Text>
+          {onRetry ? (
+            <Button
+              label="Tentar outra vez"
+              variant="secondary"
+              style={{ marginTop: 12 }}
+              onPress={onRetry}
+            />
+          ) : null}
+        </Card>
+      </View>
+    );
+  }
+
+  const draft = bestSlotDraft(data);
+  if (!draft || !data.bestDayTime) {
     return (
       <View testID="group-best-slot-card">
         <Card>
@@ -84,14 +111,8 @@ export function GroupBestSlotCard({ data, loading, onUseSlot }: Props) {
           label="Criar jogo neste horário"
           testID="group-best-slot-use"
           style={{ marginTop: 12 }}
-          onPress={() =>
-            onUseSlot({
-              startsAt: nextLisbonWeekdayHour(slot.weekday, slot.hour),
-              venueId: venue?.id ?? null,
-              location: venue?.name,
-              venueName: venue?.name,
-            })
-          }
+          // Calculado no toque: "a próxima quinta" depende de quando se carrega.
+          onPress={() => onUseSlot(bestSlotDraft(data) ?? draft)}
         />
       </Card>
     </View>

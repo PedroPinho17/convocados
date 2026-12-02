@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Alert, Pressable, Share, Text, View } from "react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import {
@@ -35,23 +35,36 @@ export default function GroupScreen() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [bestSlot, setBestSlot] = useState<GroupBestSlotDto | null>(null);
   const [bestSlotLoading, setBestSlotLoading] = useState(true);
+  const [bestSlotError, setBestSlotError] = useState(false);
+  /** Já houve uma resposta: refrescos ao voltar ao ecrã não mostram "A analisar…". */
+  const bestSlotLoaded = useRef(false);
   const [newGameSeed, setNewGameSeed] = useState<{
     draft: ParsedGameDraft;
     key: number;
   } | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const [group, me] = await Promise.all([getGroup(id), getMe()]);
-      setLoaded({ group, meId: me.id, at: Date.now() });
-      setBestSlotLoading(true);
+  /** Só o cartão do melhor horário; tem o seu próprio erro / "Tentar outra vez". */
+  const loadBestSlot = useCallback(
+    async (force = false) => {
+      if (force || !bestSlotLoaded.current) setBestSlotLoading(true);
       try {
         setBestSlot(await getGroupBestSlot(id));
+        bestSlotLoaded.current = true;
+        setBestSlotError(false);
       } catch {
-        setBestSlot(null);
+        setBestSlotError(true);
       } finally {
         setBestSlotLoading(false);
       }
+    },
+    [id],
+  );
+
+  const load = useCallback(async () => {
+    void loadBestSlot();
+    try {
+      const [group, me] = await Promise.all([getGroup(id), getMe()]);
+      setLoaded({ group, meId: me.id, at: Date.now() });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         router.replace("/login");
@@ -59,7 +72,7 @@ export default function GroupScreen() {
       }
       setError(err instanceof ApiError ? err.message : "Erro ao carregar o grupo.");
     }
-  }, [id]);
+  }, [id, loadBestSlot]);
 
   useFocusEffect(
     useCallback(() => {
@@ -172,6 +185,9 @@ export default function GroupScreen() {
             <GroupBestSlotCard
               data={bestSlot}
               loading={bestSlotLoading}
+              // Num refresco falhado mantém-se o que já se mostrava.
+              error={bestSlotError && !bestSlot}
+              onRetry={() => void loadBestSlot(true)}
               onUseSlot={(draft) =>
                 setNewGameSeed({
                   draft: { ...draft, groupId: group.id },
