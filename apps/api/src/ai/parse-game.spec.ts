@@ -7,6 +7,7 @@ import type { ParticipationsService } from '../participations/participations.ser
 import type { ProfilesService } from '../profiles/profiles.service.js';
 import type { AttendanceService } from '../attendance/attendance.service.js';
 import type { VenuesService } from '../venues/venues.service.js';
+import type { BestSlotService } from '../groups/best-slot.service.js';
 import type { GroupsService } from '../groups/groups.service.js';
 
 /** Segunda-feira 2 Jun 2025 10:00 Europe/Lisbon (hora de verão). */
@@ -62,6 +63,7 @@ describe('parse-game via AssistantTools.draftFromText', () => {
       {} as AttendanceService,
       venues,
       groups,
+      {} as BestSlotService,
       ai,
     );
 

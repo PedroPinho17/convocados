@@ -13,12 +13,14 @@ import { Throttle } from '@nestjs/throttler';
 import {
   createGroupSchema,
   type CreateGroupInput,
+  type GroupBestSlotDto,
   type GroupDetailDto,
   type GroupDto,
   type GroupInviteDto,
   type UserDto,
 } from '@convocados/shared';
 import { CurrentUser, Public } from '../auth/auth.decorators.js';
+import { BestSlotService } from './best-slot.service.js';
 import { GROUP_CODE_RE, GroupsService } from './groups.service.js';
 
 const cleanCode = (raw: string) => {
@@ -31,7 +33,10 @@ const cleanCode = (raw: string) => {
 
 @Controller('groups')
 export class GroupsController {
-  constructor(private readonly groups: GroupsService) {}
+  constructor(
+    private readonly groups: GroupsService,
+    private readonly bestSlot: BestSlotService,
+  ) {}
 
   @Post()
   create(
@@ -44,6 +49,18 @@ export class GroupsController {
   @Get()
   listMine(@CurrentUser() user: UserDto): Promise<GroupDto[]> {
     return this.groups.listMine(user.id);
+  }
+
+  /**
+   * Melhor dia/hora/campo do grupo (histórico determinístico).
+   * Tem de ficar antes de GET :id para o Nest não capturar "best-slot" como uuid.
+   */
+  @Get(':id/best-slot')
+  bestSlotForGroup(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: UserDto,
+  ): Promise<GroupBestSlotDto> {
+    return this.bestSlot.forGroup(id, user.id);
   }
 
   /** Só membros. */

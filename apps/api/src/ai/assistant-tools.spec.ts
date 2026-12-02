@@ -14,6 +14,7 @@ import type { GamesService } from '../games/games.service.js';
 import type { ProfilesService } from '../profiles/profiles.service.js';
 import type { AttendanceService } from '../attendance/attendance.service.js';
 import type { VenuesService } from '../venues/venues.service.js';
+import type { BestSlotService } from '../groups/best-slot.service.js';
 import type { GroupsService } from '../groups/groups.service.js';
 import type { AiService } from './ai.service.js';
 
@@ -105,6 +106,7 @@ describe('AssistantTools permissões', () => {
       {} as AttendanceService,
       {} as VenuesService,
       {} as GroupsService,
+      {} as BestSlotService,
       {} as AiService,
     );
   }

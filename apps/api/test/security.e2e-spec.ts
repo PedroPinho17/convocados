@@ -110,6 +110,7 @@ describe('segurança (e2e)', () => {
         ['get', '/groups'],
         ['post', '/groups'],
         ['get', `/groups/${id}`],
+        ['get', `/groups/${id}/best-slot`],
         ['post', `/groups/${id}/leave`],
         ['delete', `/groups/${id}/members/${id}`],
         ['post', '/group-invites/000000000000/join'],

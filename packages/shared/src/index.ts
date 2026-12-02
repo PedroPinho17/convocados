@@ -846,6 +846,129 @@ export type GroupDetailDto = GroupDto & {
 /** GET /group-invites/:code — público: o que se vê antes de entrar. */
 export type GroupInviteDto = { name: string; sport: Sport; memberCount: number };
 
+/** Mínimo de jogos passados (não cancelados) para sugerir horário/campo. */
+export const GROUP_BEST_SLOT_MIN_GAMES = 3;
+
+/** Slot dia+hora (fuso Europe/Lisbon). weekday: 0=domingo … 6=sábado. */
+export type GroupBestDayTimeDto = {
+  weekday: number;
+  hour: number;
+  label: string;
+  avgFillRate: number;
+  avgConfirmed: number;
+  gamesCount: number;
+};
+
+export type GroupBestVenueDto = {
+  id: string;
+  name: string;
+  avgFillRate: number;
+  gamesCount: number;
+};
+
+/** GET /groups/:id/best-slot — estatísticas determinísticas (sem LLM). */
+export type GroupBestSlotDto = {
+  enoughData: boolean;
+  gamesAnalyzed: number;
+  minGamesRequired: number;
+  bestDayTime: GroupBestDayTimeDto | null;
+  bestVenue: GroupBestVenueDto | null;
+  topSlots: GroupBestDayTimeDto[];
+};
+
+const LISBON_WEEKDAY_LABELS = [
+  "Domingo",
+  "Segunda-feira",
+  "Terça-feira",
+  "Quarta-feira",
+  "Quinta-feira",
+  "Sexta-feira",
+  "Sábado",
+] as const;
+
+export function formatGroupSlotLabel(weekday: number, hour: number): string {
+  const day =
+    LISBON_WEEKDAY_LABELS[weekday] ?? LISBON_WEEKDAY_LABELS[0]!;
+  return `${day} às ${String(hour).padStart(2, "0")}:00`;
+}
+
+function lisbonPartsShared(at: Date) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Lisbon",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    weekday: "short",
+  }).formatToParts(at);
+  const get = (type: string) => parts.find((p) => p.type === type)!.value;
+  return {
+    date: `${get("year")}-${get("month")}-${get("day")}`,
+    time: `${get("hour")}:${get("minute")}`,
+    weekday: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(
+      get("weekday"),
+    ),
+    hour: Number(get("hour")),
+    minute: Number(get("minute")),
+  };
+}
+
+function lisbonLocalToUtcIso(date: string, time: string): string | null {
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  const t = /^(\d{1,2}):(\d{2})$/.exec(time);
+  if (!d || !t) return null;
+  const y = Number(d[1]);
+  const mo = Number(d[2]);
+  const da = Number(d[3]);
+  const h = Number(t[1]);
+  const mi = Number(t[2]);
+  if (h > 23 || mi > 59) return null;
+  const wanted = Date.UTC(y, mo - 1, da, h, mi);
+  let guess = wanted;
+  for (let i = 0; i < 2; i++) {
+    const p = lisbonPartsShared(new Date(guess));
+    const shown = Date.parse(`${p.date}T${p.time}:00Z`);
+    guess += wanted - shown;
+  }
+  const check = lisbonPartsShared(new Date(guess));
+  const hh = String(h).padStart(2, "0");
+  if (check.date !== date || check.time !== `${hh}:${String(mi).padStart(2, "0")}`) {
+    return null;
+  }
+  return new Date(guess).toISOString();
+}
+
+function addLisbonCalendarDays(dateYmd: string, days: number): string {
+  const [y, m, d] = dateYmd.split("-").map(Number) as [number, number, number];
+  const utc = new Date(Date.UTC(y, m - 1, d + days));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${utc.getUTCFullYear()}-${pad(utc.getUTCMonth() + 1)}-${pad(utc.getUTCDate())}`;
+}
+
+/**
+ * Próxima ocorrência de um dia da semana + hora em Europe/Lisbon (ISO UTC).
+ * Se hoje for esse dia e a hora ainda não passou, usa hoje; senão a próxima.
+ */
+export function nextLisbonWeekdayHour(
+  weekday: number,
+  hour: number,
+  from = new Date(),
+): string {
+  const now = lisbonPartsShared(from);
+  let delta = (weekday - now.weekday + 7) % 7;
+  if (delta === 0 && (now.hour > hour || (now.hour === hour && now.minute > 0))) {
+    delta = 7;
+  }
+  const date = addLisbonCalendarDays(now.date, delta);
+  const time = `${String(hour).padStart(2, "0")}:00`;
+  return (
+    lisbonLocalToUtcIso(date, time) ??
+    new Date(from.getTime() + delta * 86_400_000).toISOString()
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Campos (venues): pesquisa por nome/localidade, e por distância quando há coordenadas.
 // ---------------------------------------------------------------------------

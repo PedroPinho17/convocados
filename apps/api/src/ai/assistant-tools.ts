@@ -23,6 +23,7 @@ import { ParticipationsService } from '../participations/participations.service.
 import { ProfilesService } from '../profiles/profiles.service.js';
 import { AttendanceService } from '../attendance/attendance.service.js';
 import { VenuesService } from '../venues/venues.service.js';
+import { BestSlotService } from '../groups/best-slot.service.js';
 import { GroupsService } from '../groups/groups.service.js';
 import { AiService } from './ai.service.js';
 import {
@@ -67,6 +68,10 @@ export const draftGameArgsSchema = z
     message: 'Indica text ou fields.',
   });
 
+export const getGroupBestSlotArgsSchema = z.object({
+  groupId: z.string().uuid(),
+});
+
 export const TOOL_ARG_SCHEMAS = {
   get_my_stats: getMyStatsArgsSchema,
   list_my_games: listMyGamesArgsSchema,
@@ -74,6 +79,7 @@ export const TOOL_ARG_SCHEMAS = {
   who_has_not_paid: whoHasNotPaidArgsSchema,
   find_venues: findVenuesArgsSchema,
   draft_game: draftGameArgsSchema,
+  get_group_best_slot: getGroupBestSlotArgsSchema,
 } as const;
 
 export type ToolName = keyof typeof TOOL_ARG_SCHEMAS;
@@ -204,6 +210,21 @@ export const ASSISTANT_TOOL_DEFS = [
       },
     },
   },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'get_group_best_slot',
+      description:
+        'Melhor dia, hora e campo de um grupo com base no histórico de jogos (taxa de ocupação). Só para grupos de que o utilizador é membro. Não inventa dados se houver poucos jogos.',
+      parameters: {
+        type: 'object',
+        properties: {
+          groupId: { type: 'string', format: 'uuid' },
+        },
+        required: ['groupId'],
+      },
+    },
+  },
 ];
 
 export type ToolRunResult = {
@@ -233,6 +254,7 @@ export class AssistantTools {
     private readonly attendance: AttendanceService,
     private readonly venues: VenuesService,
     private readonly groups: GroupsService,
+    private readonly bestSlot: BestSlotService,
     private readonly ai: AiService,
   ) {}
 
@@ -301,6 +323,15 @@ export class AssistantTools {
             userId,
             now,
           );
+        case 'get_group_best_slot':
+          return {
+            content: await this.bestSlot.forGroup(
+              (parsed.data as z.infer<typeof getGroupBestSlotArgsSchema>)
+                .groupId,
+              userId,
+              now,
+            ),
+          };
       }
     } catch (err) {
       if (err instanceof ForbiddenException) {
