@@ -37,32 +37,60 @@ export function GroupDetailClient() {
   const [pending, setPending] = useState(false);
   const [bestSlot, setBestSlot] = useState<GroupBestSlotDto | null>(null);
   const [bestSlotLoading, setBestSlotLoading] = useState(true);
+  const [bestSlotError, setBestSlotError] = useState(false);
   const [newGameSeed, setNewGameSeed] = useState<{
     draft: ParsedGameDraft;
     key: number;
   } | null>(null);
 
+  /**
+   * Só o cartão do melhor horário. `quiet`: refrescar sem voltar a "A analisar…"
+   * (depois de criar um jogo); se falhar, fica o que já se mostrava.
+   */
+  const loadBestSlot = useCallback(
+    async (quiet = false) => {
+      if (!quiet) setBestSlotLoading(true);
+      try {
+        setBestSlot(await getGroupBestSlot(id));
+        setBestSlotError(false);
+      } catch {
+        setBestSlotError(true);
+      } finally {
+        setBestSlotLoading(false);
+      }
+    },
+    [id],
+  );
+
   /** Depois de uma ação (criar jogo, remover membro): volta a ler o grupo. */
   const load = useCallback(async () => {
-    const [g, slot] = await Promise.all([
-      getGroup(id),
-      getGroupBestSlot(id).catch(() => null),
-    ]);
-    setGroup(g);
-    setBestSlot(slot);
-    setBestSlotLoading(false);
+    setGroup(await getGroup(id));
     setLoadedAt(Date.now());
-  }, [id]);
+    void loadBestSlot(true);
+  }, [id, loadBestSlot]);
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([getGroup(id), getMe(), getGroupBestSlot(id).catch(() => null)])
-      .then(([g, user, slot]) => {
+    // Em paralelo com o grupo; tem o seu próprio erro / "Tentar outra vez".
+    getGroupBestSlot(id)
+      .then(
+        (slot) => {
+          if (cancelled) return;
+          setBestSlot(slot);
+          setBestSlotError(false);
+        },
+        () => {
+          if (!cancelled) setBestSlotError(true);
+        },
+      )
+      .finally(() => {
+        if (!cancelled) setBestSlotLoading(false);
+      });
+    Promise.all([getGroup(id), getMe()])
+      .then(([g, user]) => {
         if (cancelled) return;
         setGroup(g);
         setMe(user);
-        setBestSlot(slot);
-        setBestSlotLoading(false);
         setLoadedAt(Date.now());
       })
       .catch((err) => {
@@ -70,7 +98,6 @@ export function GroupDetailClient() {
         router.replace(`/login?next=${encodeURIComponent(`/groups/${id}`)}`);
         return;
       }
-      setBestSlotLoading(false);
       setError(
         err instanceof ApiError && err.status === 403
           ? "Não és membro deste grupo. Pede o link de convite a um membro."
@@ -213,6 +240,9 @@ export function GroupDetailClient() {
             <GroupBestSlotCard
               data={bestSlot}
               loading={bestSlotLoading}
+              // Num refresco falhado mantém-se o que já se mostrava.
+              error={bestSlotError && !bestSlot}
+              onRetry={() => void loadBestSlot()}
               onUseSlot={(draft) => {
                 setNewGameSeed({
                   draft: { ...draft, groupId: group.id },

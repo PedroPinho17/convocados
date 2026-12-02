@@ -1,15 +1,14 @@
 "use client";
 
-import {
-  nextLisbonWeekdayHour,
-  type GroupBestSlotDto,
-  type ParsedGameDraft,
-} from "@convocados/shared";
+import { bestSlotDraft, type GroupBestSlotDto, type ParsedGameDraft } from "@convocados/shared";
 import { Button, Card, CardTitle } from "@/components/ui";
 
 type Props = {
   data: GroupBestSlotDto | null;
   loading?: boolean;
+  /** O pedido falhou: mostra o erro e "Tentar outra vez". */
+  error?: boolean;
+  onRetry?: () => void;
   onUseSlot: (draft: ParsedGameDraft) => void;
 };
 
@@ -20,17 +19,36 @@ function pct(rate: number) {
 /**
  * Cartão compacto: melhor horário e campo do grupo (ou empty state).
  */
-export function GroupBestSlotCard({ data, loading, onUseSlot }: Props) {
-  if (loading || !data) {
+export function GroupBestSlotCard({ data, loading, error, onRetry, onUseSlot }: Props) {
+  if (loading) {
     return (
       <Card data-testid="group-best-slot-card">
         <CardTitle>Melhor horário e campo</CardTitle>
-        <p className="text-sm text-muted">A analisar o histórico…</p>
+        <p className="text-sm text-muted" role="status">
+          A analisar o histórico…
+        </p>
       </Card>
     );
   }
 
-  if (!data.enoughData || !data.bestDayTime) {
+  if (error || !data) {
+    return (
+      <Card data-testid="group-best-slot-card">
+        <CardTitle>Melhor horário e campo</CardTitle>
+        <p className="text-sm text-muted" data-testid="group-best-slot-error" role="alert">
+          Não foi possível analisar o histórico.
+        </p>
+        {onRetry ? (
+          <Button variant="secondary" size="sm" className="mt-3" onClick={onRetry}>
+            Tentar outra vez
+          </Button>
+        ) : null}
+      </Card>
+    );
+  }
+
+  const draft = bestSlotDraft(data);
+  if (!draft || !data.bestDayTime) {
     return (
       <Card data-testid="group-best-slot-card">
         <CardTitle>Melhor horário e campo</CardTitle>
@@ -48,16 +66,6 @@ export function GroupBestSlotCard({ data, loading, onUseSlot }: Props) {
 
   const slot = data.bestDayTime;
   const venue = data.bestVenue;
-
-  function useSlot() {
-    const startsAt = nextLisbonWeekdayHour(slot.weekday, slot.hour);
-    onUseSlot({
-      startsAt,
-      venueId: venue?.id ?? null,
-      location: venue?.name,
-      venueName: venue?.name,
-    });
-  }
 
   return (
     <Card data-testid="group-best-slot-card">
@@ -89,7 +97,8 @@ export function GroupBestSlotCard({ data, loading, onUseSlot }: Props) {
       <Button
         className="mt-4 w-full sm:w-auto"
         data-testid="group-best-slot-use"
-        onClick={useSlot}
+        // Calculado no clique: "a próxima quinta" depende de quando se carrega.
+        onClick={() => onUseSlot(bestSlotDraft(data) ?? draft)}
       >
         Criar jogo neste horário
       </Button>
