@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import type { GroupBestSlotDto } from "@convocados/shared";
+import { lisbonClock, type GroupBestSlotDto } from "@convocados/shared";
 import { GroupBestSlotCard } from "../components/group-best-slot-card";
 
 jest.mock("../lib/theme", () => {
@@ -32,7 +32,8 @@ const populated: GroupBestSlotDto = {
   bestDayTime: {
     weekday: 4,
     hour: 21,
-    label: "Quinta-feira às 21:00",
+    minute: 30,
+    label: "Quinta-feira às 21:30",
     avgFillRate: 0.9,
     avgConfirmed: 9,
     gamesCount: 3,
@@ -60,6 +61,25 @@ describe("GroupBestSlotCard (mobile)", () => {
     jest.clearAllMocks();
   });
 
+  it("a carregar: só 'A analisar o histórico…'", async () => {
+    await render(<GroupBestSlotCard data={null} loading onUseSlot={jest.fn()} />);
+    expect(screen.getByText("A analisar o histórico…")).toBeTruthy();
+    expect(screen.queryByTestId("group-best-slot-error")).toBeNull();
+  });
+
+  it("erro: mensagem e 'Tentar outra vez' (não fica preso a carregar)", async () => {
+    const onRetry = jest.fn();
+    await render(
+      <GroupBestSlotCard data={null} error onRetry={onRetry} onUseSlot={jest.fn()} />,
+    );
+    expect(screen.getByTestId("group-best-slot-error")).toHaveTextContent(
+      "Não foi possível analisar o histórico.",
+    );
+    expect(screen.queryByText("A analisar o histórico…")).toBeNull();
+    await fireEvent.press(screen.getByText("Tentar outra vez"));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
   it("empty state quando não há dados suficientes", async () => {
     await render(<GroupBestSlotCard data={empty} onUseSlot={jest.fn()} />);
     expect(screen.getByTestId("group-best-slot-empty")).toHaveTextContent(
@@ -68,11 +88,11 @@ describe("GroupBestSlotCard (mobile)", () => {
     expect(screen.queryByTestId("group-best-slot-use")).toBeNull();
   });
 
-  it("mostra horário, campo e preenche o rascunho", async () => {
+  it("mostra horário, campo e preenche o rascunho com a próxima quinta às 21:30", async () => {
     const onUseSlot = jest.fn();
     await render(<GroupBestSlotCard data={populated} onUseSlot={onUseSlot} />);
     expect(screen.getByTestId("group-best-slot-time")).toHaveTextContent(
-      "Quinta-feira às 21:00",
+      "Quinta-feira às 21:30",
     );
     expect(screen.getByTestId("group-best-slot-venue")).toHaveTextContent(
       /Campo de Romariz/,
@@ -82,8 +102,10 @@ describe("GroupBestSlotCard (mobile)", () => {
       expect.objectContaining({
         venueId: populated.bestVenue!.id,
         location: "Campo de Romariz",
-        startsAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
       }),
     );
+    const { startsAt } = onUseSlot.mock.calls[0]![0] as { startsAt: string };
+    expect(Date.parse(startsAt)).toBeGreaterThan(Date.now());
+    expect(lisbonClock(new Date(startsAt))).toMatchObject({ weekday: 4, time: "21:30" });
   });
 });

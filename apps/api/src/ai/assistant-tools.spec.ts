@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { DataSource } from 'typeorm';
 import {
   draftGameArgsSchema,
@@ -191,5 +191,86 @@ describe('AssistantTools permissões', () => {
       playerId,
     );
     expect(result.content).toMatchObject({ forbidden: true });
+  });
+});
+
+describe('AssistantTools: get_group_best_slot', () => {
+  const groupId = '11111111-1111-4111-8111-111111111111';
+  const userId = '22222222-2222-4222-8222-222222222222';
+  const result = {
+    enoughData: true,
+    gamesAnalyzed: 4,
+    minGamesRequired: 3,
+    bestDayTime: null,
+    bestVenue: null,
+    topSlots: [],
+  };
+
+  function tools(forGroup: (id: string, user: string) => Promise<unknown>) {
+    const listMine = vi.fn(async () => [
+        { id: groupId, name: 'Malta de Quinta' },
+      { id: '33333333-3333-4333-8333-333333333333', name: 'Outro grupo' },
+    ]);
+    const forGroupMock = vi.fn(forGroup);
+    const groups = { listMine } as unknown as GroupsService;
+    const bestSlot = { forGroup: forGroupMock } as unknown as BestSlotService;
+    const t = new AssistantTools(
+      { manager: {} } as unknown as DataSource,
+      {} as GamesService,
+      {} as ParticipationsService,
+      {} as ProfilesService,
+      {} as AttendanceService,
+      {} as VenuesService,
+      groups,
+      bestSlot,
+      {} as AiService,
+    );
+    return { t, listMine, forGroup: forGroupMock };
+  }
+
+  it('pelo nome (sem acentos nem maiúsculas): resolve só nos meus grupos', async () => {
+    const { t, forGroup } = tools(async () => result);
+    const out = await t.run('get_group_best_slot', { groupName: 'malta de quinta' }, userId);
+    expect(forGroup).toHaveBeenCalledWith(groupId, userId, expect.any(Date));
+    expect(out.content).toEqual(result);
+  });
+
+  it('pelo id: passa direto ao serviço (que verifica a pertença)', async () => {
+    const { t, listMine, forGroup } = tools(async () => result);
+    await t.run('get_group_best_slot', { groupId }, userId);
+    expect(forGroup).toHaveBeenCalledWith(groupId, userId, expect.any(Date));
+    expect(listMine).not.toHaveBeenCalled();
+  });
+
+  it('nome desconhecido: notFound sem chamar o serviço', async () => {
+    const { t, forGroup } = tools(async () => result);
+    const out = await t.run('get_group_best_slot', { groupName: 'Grupo dos outros' }, userId);
+    expect(out.content).toEqual({
+      notFound: true,
+      error: 'Não encontrei esse grupo entre os teus.',
+    });
+    expect(forGroup).not.toHaveBeenCalled();
+  });
+
+  it('sem nome nem id: argumentos inválidos', async () => {
+    const { t } = tools(async () => result);
+    const out = await t.run('get_group_best_slot', {}, userId);
+    expect(out.content).toMatchObject({ error: 'Argumentos inválidos.' });
+  });
+
+  it('não membro (ForbiddenException) → forbidden', async () => {
+    const { t } = tools(async () => {
+      throw new ForbiddenException('Não és membro deste grupo.');
+    });
+    const out = await t.run('get_group_best_slot', { groupId }, userId);
+    expect(out.content).toEqual({ error: 'Não és membro deste grupo.', forbidden: true });
+  });
+
+  it('grupo inexistente (NotFoundException) → notFound', async () => {
+    const { t } = tools(async () => {
+      throw new NotFoundException('Grupo não encontrado.');
+    });
+    const out = await t.run('get_group_best_slot', { groupId }, userId);
+    expect(out.content).toEqual({ error: 'Grupo não encontrado.', notFound: true });
   });
 });

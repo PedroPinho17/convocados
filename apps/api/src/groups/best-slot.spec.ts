@@ -42,7 +42,7 @@ describe('computeGroupBestSlot', () => {
     });
   });
 
-  it('ordena por taxa de ocupação, depois frequência e recência', () => {
+  it('horário com 2+ jogos à frente de um jogo isolado; depois ocupação', () => {
     const venueA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     const venueB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
     const result = computeGroupBestSlot([
@@ -81,15 +81,15 @@ describe('computeGroupBestSlot', () => {
 
     expect(result.enoughData).toBe(true);
     expect(result.gamesAnalyzed).toBe(4);
-    expect(result.bestDayTime?.label).toBe('Quinta-feira às 21:00');
-    expect(result.bestDayTime?.avgFillRate).toBe(1);
+    // Sexta tem 2 jogos (estabelecido) e ganha à quinta com 1 jogo a 100%.
+    expect(result.bestDayTime?.label).toBe('Sexta-feira às 21:00');
+    expect(result.bestDayTime?.avgFillRate).toBe(0.9);
     expect(result.topSlots.map((s) => s.label)).toEqual([
-      'Quinta-feira às 21:00',
       'Sexta-feira às 21:00',
+      'Quinta-feira às 21:00',
       'Sábado às 18:00',
     ]);
-    // Venue B: 2 jogos @ 0.9; Venue A: 1 @ 1.0 + 1 @ 0.5 → avg 0.75 → B wins on fill? 
-    // A: (1+0.5)/2 = 0.75, B: 0.9 → B wins
+    // Campo A: (1 + 0.5) / 2 = 0.75; campo B: 0.9 → B.
     expect(result.bestVenue?.id).toBe(venueB);
     expect(result.bestVenue?.gamesCount).toBe(2);
   });
@@ -106,6 +106,48 @@ describe('computeGroupBestSlot', () => {
       hour: 21,
       label: 'Quinta-feira às 21:00',
     });
+  });
+
+  it('1 jogo a 100% não ganha a 10 jogos a 95%', () => {
+    const weekly = Array.from({ length: 10 }, (_, i) =>
+      game({
+        id: `w${i}`,
+        // quintas de abril-junho 2025 às 21:00 (UTC+1)
+        startsAt: new Date(Date.UTC(2025, 3, 3 + 7 * i, 20)),
+        slots: 20,
+        confirmed: 19,
+      }),
+    );
+    const result = computeGroupBestSlot([
+      ...weekly,
+      game({ id: 'once', startsAt: sat18('2025-06-07'), slots: 10, confirmed: 10 }),
+    ]);
+    expect(result.bestDayTime).toMatchObject({
+      weekday: 4,
+      hour: 21,
+      avgFillRate: 0.95,
+      gamesCount: 10,
+    });
+  });
+
+  it('grupo que joga às 21:30: o horário fica 21:30, separado das 21:00', () => {
+    // Quinta 21:30 Lisbon (UTC+1) = 20:30Z
+    const thu2130 = (ymd: string) => new Date(`${ymd}T20:30:00.000Z`);
+    const result = computeGroupBestSlot([
+      game({ id: '1', startsAt: thu2130('2025-06-05'), confirmed: 10 }),
+      game({ id: '2', startsAt: thu2130('2025-05-29'), confirmed: 9 }),
+      game({ id: '3', startsAt: thu2130('2025-05-22'), confirmed: 10 }),
+      game({ id: '4', startsAt: thu21('2025-05-15'), confirmed: 4 }),
+      game({ id: '5', startsAt: thu21('2025-05-08'), confirmed: 4 }),
+    ]);
+    expect(result.bestDayTime).toMatchObject({
+      weekday: 4,
+      hour: 21,
+      minute: 30,
+      label: 'Quinta-feira às 21:30',
+      gamesCount: 3,
+    });
+    expect(result.topSlots[1]).toMatchObject({ minute: 0, gamesCount: 2 });
   });
 
   it('empate de fill rate: ganha quem tem mais jogos', () => {
