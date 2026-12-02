@@ -665,16 +665,24 @@ export const parseGameTextSchema = z.object({
 });
 export type ParseGameTextInput = z.infer<typeof parseGameTextSchema>;
 
-/** @deprecated Use parseGameTextSchema (`text`). Mantido para aliases de cliente. */
-export const parseGameMessageSchema = z.object({
-  message: z.string().trim().min(10).max(4000),
-});
-export type ParseGameMessageInput = z.infer<typeof parseGameMessageSchema>;
-
 /** POST /ai/transcribe — Whisper (Groq); nunca se regista o áudio nem a transcrição completa. */
 export type TranscribeResultDto = {
   text: string;
 };
+
+/**
+ * Cabeçalho com os pedidos de IA que sobram hoje (transcribe / parse-game).
+ * Um jogo por voz gasta 2: transcrever + criar o rascunho.
+ */
+export const AI_REMAINING_HEADER = "x-ai-remaining";
+
+/** "Restam N pedidos de IA hoje." (null se a API não disse). */
+export function aiRemainingText(remaining: number | null | undefined): string | null {
+  if (remaining == null) return null;
+  if (remaining === 0) return "Já não tens pedidos de IA hoje.";
+  if (remaining === 1) return "Resta 1 pedido de IA hoje.";
+  return `Restam ${remaining} pedidos de IA hoje.`;
+}
 
 /** POST /ai/assistant — chat com tool calling (máx. ~10 turnos, 500 chars/msg). */
 export const assistantMessageSchema = z.object({
@@ -775,13 +783,6 @@ export type AssistantAction = z.infer<typeof assistantActionSchema>;
 export type AssistantReplyDto = {
   reply: string;
   actions?: AssistantAction[];
-};
-
-export type ParseGameResultDto = {
-  draft: ParsedGameDraft;
-  /** false → mostrar/abrir o formulário manual (IA falhou ou incompleto). */
-  ok: boolean;
-  remainingToday: number;
 };
 
 /**

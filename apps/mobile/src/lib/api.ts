@@ -1,4 +1,5 @@
 import * as SecureStore from "expo-secure-store";
+import { AI_REMAINING_HEADER } from "@convocados/shared";
 import type {
   CreateGameInput,
   GameDetailDto,
@@ -70,7 +71,12 @@ export async function setToken(token: string | null) {
   else await SecureStore.deleteItemAsync(TOKEN_KEY);
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  /** Para ler cabeçalhos de uma resposta com sucesso (ex.: quota de IA). */
+  onOk?: (res: Response) => void,
+): Promise<T> {
   if (!API) throw new Error("EXPO_PUBLIC_API_URL não está definido");
 
   const token = await getToken();
@@ -121,6 +127,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(message ?? `Pedido falhou (${res.status})`, res.status);
   }
 
+  onOk?.(res);
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
@@ -195,26 +202,44 @@ export const upsertRating = (gameId: string, input: UpsertRatingInput) =>
 export const generateTeams = (gameId: string, input: GenerateTeamsInput = {}) =>
   request<GameDetailDto>(`/games/${gameId}/teams`, json(input));
 
-export const parseGameText = (input: ParseGameTextInput) =>
-  request<CreateGameDraftAction>("/ai/parse-game", json(input));
+/** Pedidos de IA que sobram hoje (cabeçalho da API); null se não vier. */
+function aiRemaining(res: Response): number | null {
+  const raw = res.headers.get(AI_REMAINING_HEADER);
+  const n = raw === null ? NaN : Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
 
-/** @deprecated Use parseGameText. */
-export const parseGameMessage = (input: { message: string; groupId?: string }) =>
-  parseGameText({ text: input.message, groupId: input.groupId });
+export async function parseGameText(
+  input: ParseGameTextInput,
+): Promise<{ action: CreateGameDraftAction; remainingToday: number | null }> {
+  let remainingToday: number | null = null;
+  const action = await request<CreateGameDraftAction>("/ai/parse-game", json(input), (res) => {
+    remainingToday = aiRemaining(res);
+  });
+  return { action, remainingToday };
+}
 
-export const transcribeAudio = async (
+export async function transcribeAudio(
   uri: string,
   filename = "audio.m4a",
   mimeType = "audio/m4a",
-) => {
+): Promise<TranscribeResultDto & { remainingToday: number | null }> {
   const body = new FormData();
   body.append("audio", {
     uri,
     name: filename,
     type: mimeType,
   } as unknown as Blob);
-  return request<TranscribeResultDto>("/ai/transcribe", { method: "POST", body });
-};
+  let remainingToday: number | null = null;
+  const result = await request<TranscribeResultDto>(
+    "/ai/transcribe",
+    { method: "POST", body },
+    (res) => {
+      remainingToday = aiRemaining(res);
+    },
+  );
+  return { ...result, remainingToday };
+}
 
 export const askAssistant = (input: AssistantRequestInput) =>
   request<AssistantReplyDto>("/ai/assistant", json(input));

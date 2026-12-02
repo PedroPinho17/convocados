@@ -15,9 +15,19 @@ jest.mock("../lib/api", () => {
   return { ApiError, parseGameText: jest.fn() };
 });
 
-jest.mock("../components/voice-game-flow", () => ({
-  VoiceGameFlow: () => null,
-}));
+// O fluxo de voz tem testes próprios; aqui só interessa o que o NewGame faz com o Editar.
+jest.mock("../components/voice-game-flow", () => {
+  const { Pressable, Text } = jest.requireActual<typeof import("react-native")>("react-native");
+  return {
+    VoiceGameFlow: ({ onEdit }: { onEdit?: (d: object) => void }) => (
+      <Pressable
+        onPress={() => onEdit?.({ title: "Futebolada por voz", location: "Arrifana", slots: 10 })}
+      >
+        <Text>Editar rascunho de voz</Text>
+      </Pressable>
+    ),
+  };
+});
 
 const mockParse = jest.mocked(parseGameText);
 const onCreate = jest.fn(async (_input: CreateGameInput) => undefined);
@@ -42,9 +52,12 @@ describe("NewGame (app): modos", () => {
 
   it("a IA preenche e volta ao formulário para rever", async () => {
     mockParse.mockResolvedValue({
-      type: "create_game_draft",
-      payload: { title: "Futebolada de quinta", location: "Romariz", slots: 12 },
-      missingFields: [],
+      action: {
+        type: "create_game_draft",
+        payload: { title: "Futebolada de quinta", location: "Romariz", slots: 12 },
+        missingFields: [],
+      },
+      remainingToday: 7,
     });
     await render(<NewGame onCreate={onCreate} />);
     await fireEvent.press(tab("Colar"));
@@ -61,6 +74,18 @@ describe("NewGame (app): modos", () => {
     expect(screen.getByDisplayValue("Romariz")).toBeTruthy();
     expect(screen.getByDisplayValue("12")).toBeTruthy();
     expect(screen.getByText(/preencheu o formulário/i)).toBeTruthy();
+    expect(screen.getByText(/Restam 7 pedidos de IA hoje\./)).toBeTruthy();
+    expect(tab("À mão").props.accessibilityState?.selected).toBe(true);
+  });
+
+  it("por voz → Editar: preenche o formulário 'À mão' no mesmo ecrã", async () => {
+    await render(<NewGame onCreate={onCreate} />);
+    await fireEvent.press(tab("Por voz"));
+    await fireEvent.press(screen.getByText("Editar rascunho de voz"));
+
+    expect(await screen.findByDisplayValue("Futebolada por voz")).toBeTruthy();
+    expect(screen.getByDisplayValue("Arrifana")).toBeTruthy();
+    expect(screen.getByText(/Rascunho por voz/)).toBeTruthy();
     expect(tab("À mão").props.accessibilityState?.selected).toBe(true);
   });
 

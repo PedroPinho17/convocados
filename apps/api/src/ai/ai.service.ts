@@ -4,13 +4,13 @@ import {
   HttpStatus,
   Injectable,
   Logger,
+  PayloadTooLargeException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import type { ParseGameResultDto, TranscribeResultDto } from '@convocados/shared';
+import type { TranscribeResultDto } from '@convocados/shared';
 import type { Env } from '../config.js';
-import { buildSystemPrompt, isUsable, toDraft } from './ai-draft.js';
 
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const GROQ_TRANSCRIBE_URL =
@@ -20,8 +20,13 @@ const GROQ_TIMEOUT_MS = 15_000;
 const GROQ_TRANSCRIBE_TIMEOUT_MS = 30_000;
 const WHISPER_MODEL = 'whisper-large-v3-turbo';
 
-/** Limite alinhado com o free tier Groq Whisper. */
-export const TRANSCRIBE_MAX_BYTES = 25 * 1024 * 1024;
+/**
+ * 60 s de voz: ~0,5 MB em webm/opus (web) e ~1 MB em AAC 128 kbps (app).
+ * Com 3 MB não cabem horas de áudio que gastassem a quota de segundos do Groq de todos.
+ */
+export const TRANSCRIBE_MAX_BYTES = 3 * 1024 * 1024;
+export const TRANSCRIBE_TOO_LARGE_MESSAGE =
+  'O áudio é demasiado grande (máximo 60 segundos).';
 
 const TRANSCRIBE_MIME = new Set([
   'audio/webm',
@@ -155,7 +160,7 @@ export class AiService {
 
   /**
    * Pedido bruto ao Groq (OpenAI-compatible), com suporte a tool calling.
-   * Não gasta quota — quem chama decide (parseGame / assistant).
+   * Não gasta quota — quem chama decide (parse-game / transcribe / assistant).
    */
   async complete(opts: CompleteOptions): Promise<CompleteResult> {
     if (!this.apiKey) {
@@ -203,24 +208,18 @@ export class AiService {
     };
   }
 
-  /**
-   * Whisper (Groq): áudio → texto. Não regista o áudio nem a transcrição completa.
-   * Valida tipo e tamanho; a duração ~60 s é orientação do cliente.
-   */
-  async transcribe(
-    userId: string,
-    file: TranscribeFile,
-    now = new Date(),
-  ): Promise<TranscribeResultDto> {
+  /** 503 amigável quando não há GROQ_API_KEY (transcribe / parse-game). */
+  assertEnabled(): void {
     if (!this.apiKey) {
       throw new HttpException(
         'A IA não está ligada neste servidor. Podes criar o jogo no formulário Novo jogo.',
         HttpStatus.SERVICE_UNAVAILABLE,
       );
     }
+  }
 
-    this.assertTranscribeFile(file);
-
+  /** Gasta 1 da quota ou 429. Devolve quantos pedidos sobram hoje. */
+  async consumeOrThrow(userId: string, now = new Date()): Promise<number> {
     const quota = await this.tryConsume(userId, now);
     if (quota === null) {
       throw new HttpException(
@@ -228,6 +227,22 @@ export class AiService {
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
+    return quota.remainingToday;
+  }
+
+  /**
+   * Whisper (Groq): áudio → texto. Não regista o áudio nem a transcrição completa.
+   * Valida tipo e tamanho; o tamanho máximo (3 MB) limita a duração a ~1–3 min,
+   * e o cliente corta aos 60 s.
+   */
+  async transcribe(
+    userId: string,
+    file: TranscribeFile,
+    now = new Date(),
+  ): Promise<TranscribeResultDto & { remainingToday: number }> {
+    this.assertEnabled();
+    this.assertTranscribeFile(file);
+    const remainingToday = await this.consumeOrThrow(userId, now);
 
     const form = new FormData();
     const blob = new Blob([new Uint8Array(file.buffer)], {
@@ -262,7 +277,7 @@ export class AiService {
       this.logger.log(
         `transcribe user=${userId} bytes=${file.size} chars=${text.length}`,
       );
-      return { text };
+      return { text, remainingToday };
     } catch (err) {
       if (err instanceof HttpException) throw err;
       this.logger.warn(
@@ -275,7 +290,7 @@ export class AiService {
     }
   }
 
-  /** Tipo MIME / extensão e tamanho (máx. 25 MB). */
+  /** Tipo MIME / extensão e tamanho (máx. 3 MB). */
   assertTranscribeFile(file: TranscribeFile | undefined | null): void {
     if (!file || !file.buffer?.length) {
       throw new BadRequestException(
@@ -283,9 +298,7 @@ export class AiService {
       );
     }
     if (file.size > TRANSCRIBE_MAX_BYTES) {
-      throw new BadRequestException(
-        'O áudio é demasiado grande (máximo 25 MB).',
-      );
+      throw new PayloadTooLargeException(TRANSCRIBE_TOO_LARGE_MESSAGE);
     }
     const mime = (file.mimetype || '').toLowerCase().split(';')[0]!.trim();
     const ext = extname(file.originalname || '').toLowerCase();
@@ -295,48 +308,6 @@ export class AiService {
       throw new BadRequestException(
         'Formato de áudio não suportado. Usa webm, ogg, m4a, mp3 ou wav.',
       );
-    }
-  }
-
-  async parseGame(
-    userId: string,
-    message: string,
-    now = new Date(),
-  ): Promise<ParseGameResultDto> {
-    if (!this.apiKey) {
-      return {
-        ok: false,
-        draft: {
-          notes: 'A IA não está ligada neste servidor. Preenche o formulário.',
-        },
-        remainingToday: await this.remaining(userId, now),
-      };
-    }
-
-    const used = await this.consume(userId, now);
-    if (used === null) {
-      throw new HttpException(
-        `Já usaste os ${this.dailyLimit} pedidos de IA de hoje. Preenche o formulário à mão.`,
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
-    const remainingToday = this.dailyLimit - used;
-
-    try {
-      const content = await this.chat({
-        system: buildSystemPrompt(now),
-        user: message,
-        json: true,
-      });
-      const draft = toDraft(JSON.parse(content) as unknown, now);
-      return { ok: isUsable(draft), draft, remainingToday };
-    } catch (err) {
-      this.logger.warn(`parseGame falhou: ${(err as Error).message}`);
-      return {
-        ok: false,
-        draft: { notes: 'A IA não respondeu. Preenche o formulário à mão.' },
-        remainingToday,
-      };
     }
   }
 

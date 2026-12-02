@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import type { CreateGameInput, GroupDto, ParsedGameDraft } from "@convocados/shared";
+import {
+  aiRemainingText,
+  type CreateGameInput,
+  type GroupDto,
+  type ParsedGameDraft,
+} from "@convocados/shared";
 import { ApiError, parseGameText } from "../lib/api";
 import { radius, usePalette } from "../lib/theme";
 import { GameForm } from "./game-form";
@@ -11,11 +16,18 @@ type Mode = "manual" | "paste" | "voice";
 
 type Props = {
   onCreate: (input: CreateGameInput) => Promise<void>;
+  /** Grupos de que sou membro (para escolher onde fica o jogo). */
   groups?: GroupDto[];
+  /** Jogo novo dentro de um grupo (ecrã do grupo): grupo fixo. */
   groupId?: string | null;
+  /** Rascunho vindo do assistente (Editar). */
   initialDraft?: ParsedGameDraft | null;
 };
 
+/**
+ * Criar um jogo: formulário, colar a mensagem do grupo, ou por voz. Depois da IA,
+ * volta ao formulário já preenchido, para rever e criar.
+ */
 export function NewGame({ onCreate, groups = [], groupId, initialDraft }: Props) {
   const c = usePalette();
   const [mode, setMode] = useState<Mode>("manual");
@@ -30,29 +42,32 @@ export function NewGame({ onCreate, groups = [], groupId, initialDraft }: Props)
   );
   const [error, setError] = useState<string | null>(null);
 
+  /** Rascunho da IA (colar, ou voz → Editar) → formulário à mão, para rever. */
+  function openInForm(next: ParsedGameDraft, info: { tone: "ok" | "warn"; text: string }) {
+    setDraft(next);
+    setFormKey((k) => k + 1);
+    setMode("manual");
+    setAiInfo(info);
+  }
+
   async function onParse() {
     setAiInfo(null);
     setError(null);
     setAiPending(true);
     try {
-      const action = await parseGameText({
+      const { action, remainingToday } = await parseGameText({
         text: paste,
         ...(groupId ? { groupId } : {}),
       });
-      setDraft(action.payload);
-      setFormKey((k) => k + 1);
-      setMode("manual");
-      setAiInfo(
-        action.missingFields.length === 0
-          ? {
-              tone: "ok",
-              text: "A IA preencheu o formulário: revê e carrega em Criar jogo.",
-            }
-          : {
-              tone: "warn",
-              text: "A IA não conseguiu ler tudo: completa o formulário.",
-            },
-      );
+      const complete = action.missingFields.length === 0;
+      const base = complete
+        ? "A IA preencheu o formulário: revê e carrega em Criar jogo."
+        : "A IA não conseguiu ler tudo: completa o formulário.";
+      const left = aiRemainingText(remainingToday);
+      openInForm(action.payload, {
+        tone: complete ? "ok" : "warn",
+        text: left ? `${base} ${left}` : base,
+      });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Erro ao analisar a mensagem.");
     } finally {
@@ -134,7 +149,16 @@ export function NewGame({ onCreate, groups = [], groupId, initialDraft }: Props)
           />
         </View>
       ) : mode === "voice" ? (
-        <VoiceGameFlow groupId={groupId} onCreate={create} />
+        <VoiceGameFlow
+          groupId={groupId}
+          onCreate={create}
+          onEdit={(next) =>
+            openInForm(next, {
+              tone: "ok",
+              text: "Rascunho por voz: revê e carrega em Criar jogo.",
+            })
+          }
+        />
       ) : (
         <View style={{ gap: 12 }}>
           {aiInfo ? <Notice tone={aiInfo.tone} text={aiInfo.text} /> : null}

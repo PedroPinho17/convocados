@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import type { CreateGameDraftAction, CreateGameInput } from "@convocados/shared";
-import { ApiError, createGame, parseGameText, transcribeAudio } from "@/lib/api";
+import type { CreateGameDraftAction, CreateGameInput, ParsedGameDraft } from "@convocados/shared";
+import { ApiError, createGame } from "@/lib/api";
 import { stashAssistantDraft } from "@/lib/assistant-draft";
+import { MIN_TRANSCRIPT, draftFromTranscript, transcribeRecording } from "@/lib/voice-draft";
 import {
   GameCreatedCard,
   GameDraftCard,
@@ -18,7 +19,13 @@ type Props = {
   groupId?: string | null;
   /** Usa o fluxo de criação do ecrã (ex.: refrescar a lista). */
   onCreate?: (input: CreateGameInput) => Promise<void>;
-  onCreated?: (gameId: string) => void;
+  /** gameId só quando o jogo foi criado aqui (sem onCreate). */
+  onCreated?: (gameId?: string) => void;
+  /**
+   * Editar o rascunho no formulário do próprio ecrã. Sem isto, guarda o rascunho
+   * e abre /games (o formulário de lá lê-o ao abrir).
+   */
+  onEdit?: (draft: ParsedGameDraft) => void;
 };
 
 type Phase = "idle" | "transcribing" | "transcript" | "parsing" | "draft" | "done";
@@ -26,12 +33,13 @@ type Phase = "idle" | "transcribing" | "transcript" | "parsing" | "draft" | "don
 /**
  * Gravar → transcrever → editar texto → parse-game → cartão de rascunho → criar.
  */
-export function VoiceGameFlow({ groupId, onCreate, onCreated }: Props) {
+export function VoiceGameFlow({ groupId, onCreate, onCreated, onEdit }: Props) {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>("idle");
   const [transcript, setTranscript] = useState("");
   const [action, setAction] = useState<CreateGameDraftAction | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<{
     gameId: string;
@@ -42,53 +50,30 @@ export function VoiceGameFlow({ groupId, onCreate, onCreated }: Props) {
   async function onRecorded(blob: Blob) {
     setError(null);
     setPhase("transcribing");
-    try {
-      const ext = blob.type.includes("ogg")
-        ? "ogg"
-        : blob.type.includes("mp4") || blob.type.includes("m4a")
-          ? "m4a"
-          : "webm";
-      const { text } = await transcribeAudio(blob, `voz.${ext}`);
-      if (!text.trim()) {
-        setError("Não conseguimos ouvir nada. Tenta gravar outra vez.");
-        setPhase("idle");
-        return;
-      }
-      setTranscript(text.trim());
-      setPhase("transcript");
-    } catch (err) {
-      setPhase("idle");
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "A transcrição falhou. Tenta outra vez.",
-      );
+    const result = await transcribeRecording(blob);
+    if (!result.ok) {
+      setError(result.error);
+      // Se já havia texto (gravou outra vez), não se perde.
+      setPhase(transcript ? "transcript" : "idle");
+      return;
     }
+    setTranscript(result.text);
+    setNotice(result.notice);
+    setPhase("transcript");
   }
 
   async function onParse() {
-    const text = transcript.trim();
-    if (text.length < 10) {
-      setError("Escreve pelo menos 10 caracteres (ou grava outra vez).");
-      return;
-    }
     setError(null);
     setPhase("parsing");
-    try {
-      const draft = await parseGameText({
-        text,
-        ...(groupId ? { groupId } : {}),
-      });
-      setAction(draft);
-      setPhase("draft");
-    } catch (err) {
+    const result = await draftFromTranscript(transcript, groupId);
+    if (!result.ok) {
       setPhase("transcript");
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Não foi possível analisar o texto.",
-      );
+      setError(result.error);
+      return;
     }
+    setAction(result.action);
+    setNotice(result.notice);
+    setPhase("draft");
   }
 
   function updateAction(
@@ -114,7 +99,7 @@ export function VoiceGameFlow({ groupId, onCreate, onCreated }: Props) {
       if (onCreate) {
         await onCreate(input);
         reset();
-        onCreated?.("");
+        onCreated?.();
       } else {
         const game = await createGame(input);
         setCreated({
@@ -134,8 +119,13 @@ export function VoiceGameFlow({ groupId, onCreate, onCreated }: Props) {
     }
   }
 
-  function onEdit() {
+  function edit() {
     if (!action) return;
+    if (onEdit) {
+      onEdit(action.payload);
+      reset();
+      return;
+    }
     stashAssistantDraft(action.payload);
     router.push("/games");
   }
@@ -146,6 +136,7 @@ export function VoiceGameFlow({ groupId, onCreate, onCreated }: Props) {
     setAction(null);
     setCreated(null);
     setError(null);
+    setNotice(null);
   }
 
   const busy = phase === "transcribing" || phase === "parsing" || creating;
@@ -186,7 +177,7 @@ export function VoiceGameFlow({ groupId, onCreate, onCreated }: Props) {
           <div className="flex flex-wrap gap-2">
             <Button
               data-testid="voice-parse"
-              disabled={busy || transcript.trim().length < 10}
+              disabled={busy || transcript.trim().length < MIN_TRANSCRIPT}
               onClick={() => void onParse()}
             >
               {phase === "parsing" ? "A analisar…" : "Criar rascunho"}
@@ -205,7 +196,7 @@ export function VoiceGameFlow({ groupId, onCreate, onCreated }: Props) {
           creating={creating}
           pending={busy}
           onConfirm={() => void onConfirm()}
-          onEdit={onEdit}
+          onEdit={edit}
           onCancel={reset}
           onPickVenue={(venueId, venueName) =>
             updateAction((a) => ({
@@ -230,6 +221,12 @@ export function VoiceGameFlow({ groupId, onCreate, onCreated }: Props) {
             Novo por voz
           </Button>
         </div>
+      ) : null}
+
+      {notice && (phase === "transcript" || phase === "draft") ? (
+        <p className="text-xs text-muted" data-testid="voice-remaining">
+          {notice}
+        </p>
       ) : null}
 
       {error ? (

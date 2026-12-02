@@ -6,8 +6,9 @@ import type {
   CreateGameDraftAction,
   AssistantMessageInput,
 } from "@convocados/shared";
-import { ApiError, askAssistant, createGame, parseGameText, transcribeAudio } from "@/lib/api";
+import { ApiError, askAssistant, createGame } from "@/lib/api";
 import { stashAssistantDraft } from "@/lib/assistant-draft";
+import { MIN_TRANSCRIPT, draftFromTranscript, transcribeRecording } from "@/lib/voice-draft";
 import {
   GameCreatedCard,
   GameDraftCard,
@@ -121,63 +122,37 @@ export function AssistantChat() {
   async function onVoiceRecorded(blob: Blob) {
     setError(null);
     setVoiceBusy(true);
-    try {
-      const ext = blob.type.includes("ogg")
-        ? "ogg"
-        : blob.type.includes("mp4") || blob.type.includes("m4a")
-          ? "m4a"
-          : "webm";
-      const { text } = await transcribeAudio(blob, `voz.${ext}`);
-      if (!text.trim()) {
-        setError("Não conseguimos ouvir nada. Tenta gravar outra vez.");
-        return;
-      }
-      setVoiceTranscript(text.trim());
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "A transcrição falhou. Tenta outra vez.",
-      );
-    } finally {
-      setVoiceBusy(false);
+    const result = await transcribeRecording(blob);
+    setVoiceBusy(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
     }
+    setVoiceTranscript(result.text);
   }
 
   async function onVoiceParse() {
     const text = voiceTranscript?.trim() ?? "";
-    if (text.length < 10 || voiceBusy || pending) return;
+    if (text.length < MIN_TRANSCRIPT || voiceBusy || pending) return;
     setError(null);
     setVoiceBusy(true);
-    const userMsg: TextMessage = {
-      id: nextId("u"),
-      kind: "text",
-      role: "user",
-      content: text.slice(0, 500),
-    };
-    setThread((prev) => [...prev.filter((t) => t.kind !== "draft"), userMsg]);
-    try {
-      const draft = await parseGameText({ text });
-      setThread((prev) => [
-        ...prev,
-        {
-          id: nextId("a"),
-          kind: "text",
-          role: "assistant",
-          content: "Preparei o rascunho, confirma abaixo.",
-        },
-        { id: nextId("d"), kind: "draft", action: draft },
-      ]);
-      setVoiceTranscript(null);
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Não foi possível analisar o áudio.",
-      );
-    } finally {
-      setVoiceBusy(false);
+    const result = await draftFromTranscript(text);
+    setVoiceBusy(false);
+    if (!result.ok) {
+      // A transcrição fica no ecrã para corrigir e tentar outra vez.
+      setError(result.error);
+      return;
     }
+    const reply = result.notice
+      ? `Preparei o rascunho, confirma abaixo. ${result.notice}`
+      : "Preparei o rascunho, confirma abaixo.";
+    setThread((prev) => [
+      ...prev.filter((t) => t.kind !== "draft"),
+      { id: nextId("u"), kind: "text", role: "user", content: text.slice(0, 500) },
+      { id: nextId("a"), kind: "text", role: "assistant", content: reply },
+      { id: nextId("d"), kind: "draft", action: result.action },
+    ]);
+    setVoiceTranscript(null);
   }
 
   function updateDraft(
@@ -380,7 +355,7 @@ export function AssistantChat() {
           <div className="flex flex-wrap gap-2">
             <Button
               data-testid="voice-parse"
-              disabled={voiceBusy || voiceTranscript.trim().length < 10}
+              disabled={voiceBusy || voiceTranscript.trim().length < MIN_TRANSCRIPT}
               onClick={() => void onVoiceParse()}
             >
               {voiceBusy ? "A analisar…" : "Criar rascunho"}

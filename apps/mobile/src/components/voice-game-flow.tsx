@@ -1,94 +1,63 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
-import {
-  createGameSchema,
-  type CreateGameDraftAction,
-  type CreateGameInput,
-  type ParsedGameDraft,
-} from "@convocados/shared";
-import { ApiError, createGame, parseGameText, transcribeAudio } from "../lib/api";
+import { router } from "expo-router";
+import type { CreateGameDraftAction, CreateGameInput, ParsedGameDraft } from "@convocados/shared";
+import { ApiError, createGame } from "../lib/api";
 import { setPendingDraft } from "../lib/pending-draft";
-import { GameDraftCard } from "./game-draft-card";
+import { MIN_TRANSCRIPT, draftFromTranscript, transcribeRecording } from "../lib/voice-draft";
+import { GameDraftCard, draftToCreateInput } from "./game-draft-card";
 import { VoiceRecorder } from "./voice-recorder";
 import { Button, Field, Muted, Notice } from "./ui";
 import { usePalette } from "../lib/theme";
-import { router } from "expo-router";
 
 type Props = {
   groupId?: string | null;
   onCreate?: (input: CreateGameInput) => Promise<void>;
+  /**
+   * Editar o rascunho no formulário do próprio ecrã. Sem isto, guarda o rascunho
+   * e abre /games (o ecrã de lá lê-o ao ganhar foco).
+   */
+  onEdit?: (draft: ParsedGameDraft) => void;
 };
-
-function draftToCreateInput(draft: ParsedGameDraft): CreateGameInput | null {
-  const parsed = createGameSchema.safeParse({
-    title: draft.title,
-    location: draft.location,
-    startsAt: draft.startsAt,
-    slots: draft.slots,
-    subs: draft.subs,
-    totalPriceCents: draft.totalPriceCents,
-    sport: draft.sport ?? "football",
-    venueId: draft.venueId ?? null,
-    groupId: draft.groupId ?? null,
-  });
-  return parsed.success ? parsed.data : null;
-}
 
 type Phase = "idle" | "transcribing" | "transcript" | "parsing" | "draft";
 
-export function VoiceGameFlow({ groupId, onCreate }: Props) {
+export function VoiceGameFlow({ groupId, onCreate, onEdit }: Props) {
   const c = usePalette();
   const [phase, setPhase] = useState<Phase>("idle");
   const [transcript, setTranscript] = useState("");
   const [action, setAction] = useState<CreateGameDraftAction | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
   async function onRecorded(uri: string) {
     setError(null);
     setPhase("transcribing");
-    try {
-      const { text } = await transcribeAudio(uri, "voz.m4a", "audio/m4a");
-      if (!text.trim()) {
-        setError("Não conseguimos ouvir nada. Tenta gravar outra vez.");
-        setPhase("idle");
-        return;
-      }
-      setTranscript(text.trim());
-      setPhase("transcript");
-    } catch (err) {
-      setPhase("idle");
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "A transcrição falhou. Tenta outra vez.",
-      );
+    const result = await transcribeRecording(uri);
+    if (!result.ok) {
+      setError(result.error);
+      // Se já havia texto (gravou outra vez), não se perde.
+      setPhase(transcript ? "transcript" : "idle");
+      return;
     }
+    setTranscript(result.text);
+    setNotice(result.notice);
+    setPhase("transcript");
   }
 
   async function onParse() {
-    const text = transcript.trim();
-    if (text.length < 10) {
-      setError("Escreve pelo menos 10 caracteres (ou grava outra vez).");
-      return;
-    }
     setError(null);
     setPhase("parsing");
-    try {
-      const draft = await parseGameText({
-        text,
-        ...(groupId ? { groupId } : {}),
-      });
-      setAction(draft);
-      setPhase("draft");
-    } catch (err) {
+    const result = await draftFromTranscript(transcript, groupId);
+    if (!result.ok) {
       setPhase("transcript");
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Não foi possível analisar o texto.",
-      );
+      setError(result.error);
+      return;
     }
+    setAction(result.action);
+    setNotice(result.notice);
+    setPhase("draft");
   }
 
   async function onConfirm() {
@@ -117,11 +86,23 @@ export function VoiceGameFlow({ groupId, onCreate }: Props) {
     }
   }
 
+  function edit() {
+    if (!action) return;
+    if (onEdit) {
+      onEdit(action.payload);
+      reset();
+      return;
+    }
+    setPendingDraft(action.payload);
+    router.push("/games");
+  }
+
   function reset() {
     setPhase("idle");
     setTranscript("");
     setAction(null);
     setError(null);
+    setNotice(null);
   }
 
   const busy = phase === "transcribing" || phase === "parsing" || creating;
@@ -152,7 +133,7 @@ export function VoiceGameFlow({ groupId, onCreate }: Props) {
             label={phase === "parsing" ? "A analisar…" : "Criar rascunho"}
             onPress={() => void onParse()}
             loading={phase === "parsing"}
-            disabled={busy || transcript.trim().length < 10}
+            disabled={busy || transcript.trim().length < MIN_TRANSCRIPT}
           />
           <Button label="Recomeçar" variant="ghost" onPress={reset} disabled={busy} />
         </View>
@@ -164,10 +145,7 @@ export function VoiceGameFlow({ groupId, onCreate }: Props) {
           creating={creating}
           pending={busy}
           onConfirm={() => void onConfirm()}
-          onEdit={() => {
-            setPendingDraft(action.payload);
-            router.push("/games");
-          }}
+          onEdit={edit}
           onCancel={reset}
           onPickVenue={(venueId, venueName) =>
             setAction((prev) =>
@@ -187,6 +165,9 @@ export function VoiceGameFlow({ groupId, onCreate }: Props) {
             )
           }
         />
+      ) : null}
+      {notice && (phase === "transcript" || phase === "draft") ? (
+        <Text style={{ color: c.muted, fontSize: 12 }}>{notice}</Text>
       ) : null}
       {error ? <Notice tone="danger" text={error} /> : null}
     </View>

@@ -10,22 +10,15 @@ import {
   View,
 } from "react-native";
 import { router } from "expo-router";
-import {
-  createGameSchema,
-  type CreateGameDraftAction,
-  type AssistantMessageInput,
-  type CreateGameInput,
-  type ParsedGameDraft,
-} from "@convocados/shared";
-import {
-  ApiError,
-  askAssistant,
-  createGame,
-  parseGameText,
-  transcribeAudio,
-} from "../lib/api";
+import type { CreateGameDraftAction, AssistantMessageInput } from "@convocados/shared";
+import { ApiError, askAssistant, createGame } from "../lib/api";
 import { setPendingDraft } from "../lib/pending-draft";
-import { GameDraftCard } from "../components/game-draft-card";
+import { MIN_TRANSCRIPT, draftFromTranscript, transcribeRecording } from "../lib/voice-draft";
+import {
+  GameDraftCard,
+  draftToCreateInput,
+  formatWhen,
+} from "../components/game-draft-card";
 import { VoiceRecorder } from "../components/voice-recorder";
 import { Button, Field, Notice } from "../components/ui";
 import { radius, usePalette, useThemedStyles, type Palette } from "../lib/theme";
@@ -54,41 +47,6 @@ const EXAMPLES = [
   "Marca um jogo sexta às 21h",
   "Campos perto de Romariz",
 ];
-
-function draftToCreateInput(draft: ParsedGameDraft): CreateGameInput | null {
-  const parsed = createGameSchema.safeParse({
-    title: draft.title,
-    location: draft.location,
-    startsAt: draft.startsAt,
-    slots: draft.slots,
-    subs: draft.subs,
-    totalPriceCents: draft.totalPriceCents,
-    sport: draft.sport ?? "football",
-    venueId: draft.venueId ?? null,
-    groupId: draft.groupId ?? null,
-  });
-  return parsed.success ? parsed.data : null;
-}
-
-function formatWhen(iso: string) {
-  const d = new Date(iso);
-  const weekday = new Intl.DateTimeFormat("pt-PT", {
-    weekday: "long",
-    timeZone: "Europe/Lisbon",
-  }).format(d);
-  const date = d.toLocaleDateString("pt-PT", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "Europe/Lisbon",
-  });
-  const hour = d.toLocaleTimeString("pt-PT", {
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "Europe/Lisbon",
-  });
-  return { weekday, date, hour };
-}
 
 function plainText(text: string) {
   return text.replace(/\*\*([^*]+)\*\*/g, "$1").replace(/\*([^*]+)\*/g, "$1");
@@ -179,58 +137,37 @@ export default function AssistenteScreen() {
   async function onVoiceRecorded(uri: string) {
     setError(null);
     setVoiceBusy(true);
-    try {
-      const { text } = await transcribeAudio(uri, "voz.m4a", "audio/m4a");
-      if (!text.trim()) {
-        setError("Não conseguimos ouvir nada. Tenta gravar outra vez.");
-        return;
-      }
-      setVoiceTranscript(text.trim());
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "A transcrição falhou. Tenta outra vez.",
-      );
-    } finally {
-      setVoiceBusy(false);
+    const result = await transcribeRecording(uri);
+    setVoiceBusy(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
     }
+    setVoiceTranscript(result.text);
   }
 
   async function onVoiceParse() {
     const text = voiceTranscript?.trim() ?? "";
-    if (text.length < 10 || voiceBusy || pending) return;
+    if (text.length < MIN_TRANSCRIPT || voiceBusy || pending) return;
     setError(null);
     setVoiceBusy(true);
-    const userMsg: TextMessage = {
-      id: nextId("u"),
-      kind: "text",
-      role: "user",
-      content: text.slice(0, 500),
-    };
-    setThread((prev) => [...prev.filter((t) => t.kind !== "draft"), userMsg]);
-    try {
-      const draft = await parseGameText({ text });
-      setThread((prev) => [
-        ...prev,
-        {
-          id: nextId("a"),
-          kind: "text",
-          role: "assistant",
-          content: "Preparei o rascunho, confirma abaixo.",
-        },
-        { id: nextId("d"), kind: "draft", action: draft },
-      ]);
-      setVoiceTranscript(null);
-    } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Não foi possível analisar o áudio.",
-      );
-    } finally {
-      setVoiceBusy(false);
+    const result = await draftFromTranscript(text);
+    setVoiceBusy(false);
+    if (!result.ok) {
+      // A transcrição fica no ecrã para corrigir e tentar outra vez.
+      setError(result.error);
+      return;
     }
+    const reply = result.notice
+      ? `Preparei o rascunho, confirma abaixo. ${result.notice}`
+      : "Preparei o rascunho, confirma abaixo.";
+    setThread((prev) => [
+      ...prev.filter((t) => t.kind !== "draft"),
+      { id: nextId("u"), kind: "text", role: "user", content: text.slice(0, 500) },
+      { id: nextId("a"), kind: "text", role: "assistant", content: reply },
+      { id: nextId("d"), kind: "draft", action: result.action },
+    ]);
+    setVoiceTranscript(null);
   }
 
   async function onConfirmDraft(draftId: string, action: CreateGameDraftAction) {
@@ -431,7 +368,7 @@ export default function AssistenteScreen() {
             label={voiceBusy ? "A analisar…" : "Criar rascunho"}
             onPress={() => void onVoiceParse()}
             loading={voiceBusy}
-            disabled={voiceBusy || voiceTranscript.trim().length < 10}
+            disabled={voiceBusy || voiceTranscript.trim().length < MIN_TRANSCRIPT}
           />
           <Button
             label="Cancelar"

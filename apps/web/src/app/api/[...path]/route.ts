@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { AI_REMAINING_HEADER } from "@convocados/shared";
 
 /**
  * Proxy da web para a API: o browser só fala com a web (/api/...), por isso o cookie da
@@ -22,7 +23,7 @@ const TRUSTED_HOPS = Number(process.env.TRUST_PROXY ?? 0);
 
 /** Cabeçalhos do browser que a API precisa; os outros (host, origin…) ficam por aqui. */
 const REQUEST_HEADERS = ["content-type", "cookie", "accept", "accept-language", "user-agent"];
-const RESPONSE_HEADERS = ["content-type", "cache-control", "retry-after"];
+const RESPONSE_HEADERS = ["content-type", "cache-control", "retry-after", AI_REMAINING_HEADER];
 
 /** O IP do cliente: o X-Forwarded-For é acrescentado da direita por cada proxy de confiança. */
 function clientIp(req: NextRequest): string | undefined {

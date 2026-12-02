@@ -1,4 +1,10 @@
-import { ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { z } from 'zod';
 import {
   SPORTS,
@@ -500,6 +506,15 @@ export class AssistantTools {
     };
   }
 
+  /** Grupo pedido explicitamente, se sou membro (404 / 403 caso contrário). */
+  async memberGroup(
+    userId: string,
+    groupId: string,
+  ): Promise<{ id: string; name: string }> {
+    const group = await this.groups.requireMine(groupId, userId);
+    return { id: group.id, name: group.name };
+  }
+
   /**
    * Mesma lógica do tool draft_game: extrai campos, resolve dia/hora, grupos e
    * campos. Usado pelo assistente e por POST /ai/parse-game (voz / texto).
@@ -509,8 +524,13 @@ export class AssistantTools {
     opts: {
       text?: string;
       fields?: z.infer<typeof draftGameFieldsSchema>;
-      /** Grupo explícito (tem de ser membro — senão ForbiddenException). */
-      groupId?: string;
+      /** Grupo já verificado com memberGroup (ecrã do grupo). */
+      group?: { id: string; name: string };
+      /**
+       * true (parse-game): se a IA falhar, 502 em vez de um rascunho vazio.
+       * false (tool do assistente): segue com o que houver.
+       */
+      strict?: boolean;
     },
     now = new Date(),
   ): Promise<CreateGameDraftAction> {
@@ -523,21 +543,20 @@ export class AssistantTools {
           json: true,
         });
         raw = JSON.parse(content) as unknown;
-      } catch {
+      } catch (err) {
+        if (opts.strict) {
+          // Só a mensagem do erro: nunca o texto do utilizador.
+          this.logger.warn(`draft falhou: ${(err as Error).message}`);
+          throw new HttpException(
+            'A IA falhou a ler o texto. Tenta outra vez ou preenche à mão.',
+            HttpStatus.BAD_GATEWAY,
+          );
+        }
         raw = {};
       }
     }
 
-    let forcedGroup: { id: string; name: string } | null = null;
-    if (opts.groupId) {
-      await this.groups.assertMember(opts.groupId, userId);
-      const mine = await this.groups.listMine(userId);
-      const hit = mine.find((g) => g.id === opts.groupId);
-      if (!hit) {
-        throw new ForbiddenException('Não és membro deste grupo.');
-      }
-      forcedGroup = { id: hit.id, name: hit.name };
-    }
+    const forcedGroup = opts.group ?? null;
 
     const sportHint =
       opts.fields?.sport ??

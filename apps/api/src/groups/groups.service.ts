@@ -176,6 +176,14 @@ export class GroupsService {
       throw new NotFoundException('Essa pessoa não é membro do grupo.');
   }
 
+  /** O grupo, se sou membro; 404 se não existe, 403 se não sou membro. */
+  async requireMine(groupId: string, userId: string): Promise<GroupDto> {
+    const group = await this.findMine(userId, groupId);
+    if (group) return group;
+    await this.assertMember(groupId, userId);
+    throw new ForbiddenException('Não és membro deste grupo.');
+  }
+
   /** Papel de quem pede; 404 se o grupo não existe, 403 se não é membro. */
   async assertMember(groupId: string, userId: string): Promise<GroupRole> {
     const member = await this.dataSource.manager.findOneBy(GroupMember, {

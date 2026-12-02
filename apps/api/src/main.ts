@@ -1,5 +1,6 @@
 import { StandardSchemaValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { AI_REMAINING_HEADER } from '@convocados/shared';
 import { ConfigService } from '@nestjs/config';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module.js';
@@ -18,7 +19,11 @@ async function bootstrap() {
 
   app.useGlobalPipes(new StandardSchemaValidationPipe());
   const origin = config.get('WEB_ORIGIN', { infer: true });
-  app.enableCors({ origin, credentials: true });
+  app.enableCors({
+    origin,
+    credentials: true,
+    exposedHeaders: [AI_REMAINING_HEADER],
+  });
   // Socket.IO com as mesmas origens que o HTTP (lidas aqui, depois de o .env estar carregado).
   app.useWebSocketAdapter(new CorsIoAdapter(app, origin));
 

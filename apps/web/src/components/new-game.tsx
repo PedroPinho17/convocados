@@ -1,7 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import type { CreateGameInput, GroupDto, ParsedGameDraft } from "@convocados/shared";
+import {
+  aiRemainingText,
+  type CreateGameInput,
+  type GroupDto,
+  type ParsedGameDraft,
+} from "@convocados/shared";
 import { ApiError, parseGameText } from "@/lib/api";
 import { GameForm } from "@/components/game-form";
 import { VoiceGameFlow } from "@/components/voice-game-flow";
@@ -35,29 +40,32 @@ export function NewGame({ onCreate, groups, groupId, initialDraft }: Props) {
   );
   const [error, setError] = useState<string | null>(null);
 
+  /** Rascunho da IA (colar, ou voz → Editar) → formulário à mão, para rever. */
+  function openInForm(next: ParsedGameDraft, info: { tone: "ok" | "warn"; text: string }) {
+    setDraft(next);
+    setFormKey((k) => k + 1);
+    setMode("manual");
+    setAiInfo(info);
+  }
+
   async function onParse() {
     setAiInfo(null);
     setError(null);
     setAiPending(true);
     try {
-      const action = await parseGameText({
+      const { action, remainingToday } = await parseGameText({
         text: paste,
         ...(groupId ? { groupId } : {}),
       });
-      setDraft(action.payload);
-      setFormKey((k) => k + 1);
-      setMode("manual");
-      setAiInfo(
-        action.missingFields.length === 0
-          ? {
-              tone: "ok",
-              text: "A IA preencheu o formulário: revê e carrega em Criar jogo.",
-            }
-          : {
-              tone: "warn",
-              text: "A IA não conseguiu ler tudo: completa o formulário.",
-            },
-      );
+      const complete = action.missingFields.length === 0;
+      const base = complete
+        ? "A IA preencheu o formulário: revê e carrega em Criar jogo."
+        : "A IA não conseguiu ler tudo: completa o formulário.";
+      const left = aiRemainingText(remainingToday);
+      openInForm(action.payload, {
+        tone: complete ? "ok" : "warn",
+        text: left ? `${base} ${left}` : base,
+      });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Erro ao analisar a mensagem.");
     } finally {
@@ -147,6 +155,12 @@ export function NewGame({ onCreate, groups, groupId, initialDraft }: Props) {
               setAiInfo(null);
               setMode("manual");
             }}
+            onEdit={(next) =>
+              openInForm(next, {
+                tone: "ok",
+                text: "Rascunho por voz: revê e carrega em Criar jogo.",
+              })
+            }
           />
         </div>
       ) : (

@@ -19,7 +19,7 @@ describe('parse-game via AssistantTools.draftFromText', () => {
     chat?: (args: { user: string }) => Promise<string>;
     venues?: { id: string; name: string; city: string | null }[];
     groups?: { id: string; name: string }[];
-    assertMember?: (groupId: string, userId: string) => Promise<unknown>;
+    requireMine?: (groupId: string, userId: string) => Promise<unknown>;
     pastGames?: {
       startsAt: string;
       status: string;
@@ -42,11 +42,12 @@ describe('parse-game via AssistantTools.draftFromText', () => {
       search: searchVenues,
     } as unknown as VenuesService;
 
+    const listGroups = vi.fn(async () => opts.groups ?? []);
     const groups = {
-      listMine: vi.fn(async () => opts.groups ?? []),
-      assertMember:
-        opts.assertMember ??
-        vi.fn(async () => 'member'),
+      listMine: listGroups,
+      requireMine:
+        opts.requireMine ??
+        vi.fn(async (id: string) => ({ id, name: 'Grupo' })),
     } as unknown as GroupsService;
 
     const games = {
@@ -64,7 +65,7 @@ describe('parse-game via AssistantTools.draftFromText', () => {
       ai,
     );
 
-    return { tools, chat, venues, groups, searchVenues };
+    return { tools, chat, venues, groups, searchVenues, listGroups };
   }
 
   it('frase completa: preenche rascunho com sábado às 21h', async () => {
@@ -189,24 +190,70 @@ describe('parse-game via AssistantTools.draftFromText', () => {
     expect(action.payload.venueId).toBeNull();
   });
 
-  it('grupo a que o utilizador não tem acesso → ForbiddenException', async () => {
+  it('memberGroup: grupo a que o utilizador não tem acesso → ForbiddenException', async () => {
     const foreign = '33333333-3333-4333-8333-333333333333';
-    const assertMember = vi.fn(async () => {
+    const requireMine = vi.fn(async () => {
       throw new ForbiddenException('Não és membro deste grupo.');
     });
+    const { tools, chat } = makeTools({ requireMine });
+
+    await expect(tools.memberGroup('u1', foreign)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    expect(requireMine).toHaveBeenCalledWith(foreign, 'u1');
+    expect(chat).not.toHaveBeenCalled();
+  });
+
+  it('grupo já verificado fica no rascunho, sem procurar por nome', async () => {
+    const group = { id: '44444444-4444-4444-8444-444444444444', name: 'Malta' };
+    const { tools, listGroups } = makeTools({
+      chat: async () =>
+        JSON.stringify({ day: 'sexta', time: '21h', groupName: 'Outro' }),
+    });
+
+    const action = await tools.draftFromText(
+      'u1',
+      { text: 'Jogo sexta às 21h do grupo Outro', group },
+      MON,
+    );
+
+    expect(action.payload.groupId).toBe(group.id);
+    expect(action.payload.groupName).toBe('Malta');
+    expect(listGroups).not.toHaveBeenCalled();
+  });
+
+  it('strict (parse-game): se a IA falhar → 502, sem rascunho vazio', async () => {
     const { tools } = makeTools({
-      chat: async () => JSON.stringify({ day: 'sexta', time: '21h', slots: 10 }),
-      assertMember,
+      chat: async () => {
+        throw new Error('Groq respondeu 503');
+      },
     });
 
     await expect(
-      tools.draftFromText(
-        'u1',
-        { text: 'Jogo sexta às 21h somos 10 no pavilhão', groupId: foreign },
-        MON,
-      ),
-    ).rejects.toBeInstanceOf(ForbiddenException);
+      tools.draftFromText('u1', { text: 'Jogo sexta às 21h', strict: true }, MON),
+    ).rejects.toMatchObject({ status: 502 });
+  });
 
-    expect(assertMember).toHaveBeenCalledWith(foreign, 'u1');
+  it('strict: JSON inválido da IA também dá 502', async () => {
+    const { tools } = makeTools({ chat: async () => 'isto não é json' });
+
+    await expect(
+      tools.draftFromText('u1', { text: 'Jogo sexta às 21h', strict: true }, MON),
+    ).rejects.toMatchObject({ status: 502 });
+  });
+
+  it('sem strict (tool do assistente): IA em baixo → rascunho incompleto', async () => {
+    const { tools } = makeTools({
+      chat: async () => {
+        throw new Error('Groq respondeu 503');
+      },
+    });
+
+    const action = await tools.draftFromText(
+      'u1',
+      { text: 'Jogo sexta às 21h' },
+      MON,
+    );
+    expect(action.missingFields.length).toBeGreaterThan(0);
   });
 });

@@ -1,15 +1,34 @@
 import { Text, View } from "react-native";
 import {
   SPORTS,
+  createGameSchema,
   formatAssistantMissingFields,
   formatEuros,
   sharePerPlayerCents,
   type CreateGameDraftAction,
+  type CreateGameInput,
+  type ParsedGameDraft,
 } from "@convocados/shared";
 import { Button } from "./ui";
 import { radius, useThemedStyles, type Palette } from "../lib/theme";
 
-function formatWhen(iso: string) {
+/** Rascunho completo → pedido de criação (null se ainda falta algo). */
+export function draftToCreateInput(draft: ParsedGameDraft): CreateGameInput | null {
+  const parsed = createGameSchema.safeParse({
+    title: draft.title,
+    location: draft.location,
+    startsAt: draft.startsAt,
+    slots: draft.slots,
+    subs: draft.subs,
+    totalPriceCents: draft.totalPriceCents,
+    sport: draft.sport ?? "football",
+    venueId: draft.venueId ?? null,
+    groupId: draft.groupId ?? null,
+  });
+  return parsed.success ? parsed.data : null;
+}
+
+export function formatWhen(iso: string) {
   const d = new Date(iso);
   const weekday = new Intl.DateTimeFormat("pt-PT", {
     weekday: "long",

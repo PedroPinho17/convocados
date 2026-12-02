@@ -1,4 +1,9 @@
-import { BadRequestException, HttpException, HttpStatus } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  HttpStatus,
+  PayloadTooLargeException,
+} from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { DataSource } from 'typeorm';
 import type { Env } from '../config.js';
@@ -66,7 +71,8 @@ describe('AiService.transcribe validation', () => {
     ).not.toThrow();
   });
 
-  it('recusa ficheiros acima de 25 MB', () => {
+  it('recusa ficheiros acima de 3 MB (≈ 60 s de voz) com 413', () => {
+    expect(TRANSCRIBE_MAX_BYTES).toBe(3 * 1024 * 1024);
     const ai = makeAi();
     expect(() =>
       ai.assertTranscribeFile({
@@ -75,7 +81,7 @@ describe('AiService.transcribe validation', () => {
         originalname: 'big.webm',
         size: TRANSCRIBE_MAX_BYTES + 1,
       }),
-    ).toThrow(/25 MB/);
+    ).toThrow(PayloadTooLargeException);
   });
 
   it('sem GROQ_API_KEY: mesma mensagem amigável do assistente', async () => {
@@ -86,7 +92,7 @@ describe('AiService.transcribe validation', () => {
     });
   });
 
-  it('chama Whisper e devolve { text } sem registar a transcrição', async () => {
+  it('chama Whisper e devolve { text, remainingToday } sem registar a transcrição', async () => {
     const ai = makeAi();
     const logSpy = vi.spyOn(ai['logger'], 'log').mockImplementation(() => undefined);
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
@@ -98,7 +104,8 @@ describe('AiService.transcribe validation', () => {
 
     const result = await ai.transcribe('u1', okFile);
 
-    expect(result).toEqual({ text: 'Jogo sábado às 21h' });
+    // A quota simulada devolve count=1 com limite 10.
+    expect(result).toEqual({ text: 'Jogo sábado às 21h', remainingToday: 9 });
     expect(logSpy).toHaveBeenCalledWith(
       expect.stringMatching(
         new RegExp(`transcribe user=u1 bytes=12 chars=${result.text.length}`),

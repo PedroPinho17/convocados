@@ -117,6 +117,8 @@ describe('IA: parse-game (rascunho do assistente) (e2e)', () => {
     expect(body.payload.totalPriceCents).toBe(3000);
     expect(body.payload.startsAt).toMatch(/T\d{2}:00:00/);
     expect(body.missingFields).toEqual([]);
+    // Limite 3 no e2e: depois deste pedido sobram 2.
+    expect(res.headers['x-ai-remaining']).toBe('2');
 
     expect(calls).toHaveLength(1);
     expect(calls[0]!.auth).toBe('Bearer chave-de-teste');
@@ -127,12 +129,66 @@ describe('IA: parse-game (rascunho do assistente) (e2e)', () => {
     });
   });
 
-  it('Groq em baixo: rascunho incompleto, a app continua', async () => {
+  it('Groq em baixo: 502 com mensagem clara, não um rascunho vazio', async () => {
     const parse = await user();
     groq.status = 503;
-    const down = (await parse(TEXT).expect(200)).body as CreateGameDraftAction;
-    expect(down.type).toBe('create_game_draft');
-    expect(down.missingFields.length).toBeGreaterThan(0);
+    const res = await parse(TEXT).expect(502);
+    expect(res.body.message).toMatch(/IA falhou/);
+  });
+
+  it('grupo de outra pessoa: 403 sem gastar quota nem chamar o Groq', async () => {
+    const owner = await user();
+    const group = await request(server())
+      .post('/groups')
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ name: 'Malta de quinta', sport: 'football' })
+      .expect(201);
+
+    const outsider = await user();
+    const send = (groupId: string) =>
+      request(server())
+        .post('/ai/parse-game')
+        .set('Authorization', `Bearer ${outsider.token}`)
+        .send({ text: TEXT, groupId });
+
+    await send(group.body.id as string).expect(403);
+    await send(randomUUID()).expect(404);
+    expect(calls).toHaveLength(0);
+    expect(await usedToday(outsider.userId)).toBe(0);
+  });
+
+  it('grupo de que sou membro fica no rascunho', async () => {
+    groq.content = JSON.stringify({ location: 'X', day: 'sexta', time: '21h' });
+    const owner = await user();
+    const group = await request(server())
+      .post('/groups')
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ name: 'Malta de sexta', sport: 'football' })
+      .expect(201);
+
+    const res = await request(server())
+      .post('/ai/parse-game')
+      .set('Authorization', `Bearer ${owner.token}`)
+      .send({ text: TEXT, groupId: group.body.id })
+      .expect(200);
+    const body = res.body as CreateGameDraftAction;
+    expect(body.payload.groupId).toBe(group.body.id);
+    expect(body.payload.groupName).toBe('Malta de sexta');
+  });
+
+  it('transcribe: áudio acima do limite → 413 em português, sem gastar quota', async () => {
+    const owner = await user();
+    const res = await request(server())
+      .post('/ai/transcribe')
+      .set('Authorization', `Bearer ${owner.token}`)
+      .attach('audio', Buffer.alloc(3 * 1024 * 1024 + 1), {
+        filename: 'grande.webm',
+        contentType: 'audio/webm',
+      })
+      .expect(413);
+    expect(res.body.message).toMatch(/demasiado grande/);
+    expect(calls).toHaveLength(0);
+    expect(await usedToday(owner.userId)).toBe(0);
   });
 
   it('limite diário: o 4.º pedido dá 429', async () => {

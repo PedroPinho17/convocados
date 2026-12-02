@@ -102,17 +102,20 @@ latency are logged, never message contents.
 ### Create a game by voice
 
 On web (`/assistente` and the create-game screen) and mobile (Assistente / Novo jogo → Por voz), you can
-record a short clip (≈60 s, max 25 MB). The flow is:
+record a short clip (the client stops at 60 s; the API accepts at most 3 MB, about 60 s of voice). The flow is:
 
-1. `POST /ai/transcribe` — multipart `audio` (webm/ogg/m4a/mp3/wav) → Groq Whisper (`whisper-large-v3-turbo`,
-   language `pt`) → `{ text }`. Same auth, daily quota and 10/min throttle as the assistant. Audio and full
-   transcripts are never logged.
+1. `POST /ai/transcribe` — multipart `audio` (one file; webm/ogg/m4a/mp3/wav) → Groq Whisper
+   (`whisper-large-v3-turbo`, language `pt`) → `{ text }`. Same auth, daily quota and 10/min throttle as the
+   assistant. Larger uploads get a 413 in Portuguese. Audio and full transcripts are never logged.
 2. Edit the transcript if needed.
 3. `POST /ai/parse-game` — body `{ text, groupId? }` reuses the assistant `draft_game` path (relative dates via
-   `resolveRelativeWhen` in Europe/Lisbon, venue/group matching, permission checks) and returns a
-   `create_game_draft` action for the existing draft card. Missing fields stay empty; nothing is invented.
-4. Confirm with the normal `POST /games` create flow.
+   `resolveRelativeWhen` in Europe/Lisbon, venue/group matching) and returns a `create_game_draft` action for
+   the existing draft card. Missing fields stay empty; nothing is invented. A `groupId` is checked (404/403)
+   before any quota is spent or Groq is called. If the model fails, the endpoint returns 502 instead of an empty draft.
+4. Confirm with the normal `POST /games` create flow, or **Editar** to open the draft in the manual form.
 
+A game by voice uses **2** AI requests from the daily quota (`AI_DAILY_LIMIT`): one to transcribe and one to
+draft. Both endpoints send the requests left today in the `X-AI-Remaining` header, and the apps show it.
 Without `GROQ_API_KEY`, both endpoints return the same friendly “IA não está ligada” message as the assistant.
 
 ### Player ratings (Elo)

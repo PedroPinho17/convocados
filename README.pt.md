@@ -103,17 +103,21 @@ Registam-se o nome da ferramenta e a latência, nunca o conteúdo das mensagens.
 ### Criar jogo por voz
 
 Na web (`/assistente` e o ecrã de criar jogo) e no telemóvel (Assistente / Novo jogo → Por voz) podes
-gravar um clip curto (≈60 s, máx. 25 MB). O fluxo é:
+gravar um clip curto (a app pára aos 60 s; a API aceita no máximo 3 MB, cerca de 60 s de voz). O fluxo é:
 
-1. `POST /ai/transcribe` — multipart `audio` (webm/ogg/m4a/mp3/wav) → Groq Whisper (`whisper-large-v3-turbo`,
-   idioma `pt`) → `{ text }`. Mesma autenticação, quota diária e limite 10/min do assistente. O áudio e a
-   transcrição completa nunca são registados.
+1. `POST /ai/transcribe` — multipart `audio` (um ficheiro; webm/ogg/m4a/mp3/wav) → Groq Whisper
+   (`whisper-large-v3-turbo`, idioma `pt`) → `{ text }`. Mesma autenticação, quota diária e limite 10/min do
+   assistente. Ficheiros maiores recebem 413 em português. O áudio e a transcrição completa nunca são registados.
 2. Rever/editar a transcrição.
 3. `POST /ai/parse-game` — body `{ text, groupId? }` reutiliza o caminho `draft_game` do assistente (datas
-   relativas com `resolveRelativeWhen` em Europe/Lisbon, matching de campos/grupos e permissões) e devolve
-   uma ação `create_game_draft` para o cartão de rascunho existente. Campos em falta ficam vazios; nada é inventado.
-4. Confirmar com o `POST /games` normal.
+   relativas com `resolveRelativeWhen` em Europe/Lisbon, matching de campos/grupos) e devolve uma ação
+   `create_game_draft` para o cartão de rascunho existente. Campos em falta ficam vazios; nada é inventado.
+   O `groupId` é verificado (404/403) antes de gastar quota ou chamar o Groq. Se o modelo falhar, devolve 502
+   em vez de um rascunho vazio.
+4. Confirmar com o `POST /games` normal, ou **Editar** para abrir o rascunho no formulário à mão.
 
+Um jogo por voz gasta **2** pedidos da quota diária de IA (`AI_DAILY_LIMIT`): um para transcrever e outro para
+o rascunho. Os dois endpoints enviam os pedidos que sobram hoje no cabeçalho `X-AI-Remaining`, e as apps mostram-no.
 Sem `GROQ_API_KEY`, ambos os endpoints devolvem a mesma mensagem amigável «IA não está ligada» do assistente.
 
 ### Rating dos jogadores (Elo)

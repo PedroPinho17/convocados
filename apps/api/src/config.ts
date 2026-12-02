@@ -27,11 +27,11 @@ export const envSchema = z
     RATE_LIMIT_DISABLED: z.stringbool().default(false),
     /** Nº de proxies à frente da API (Render = 1). Sem isto, todos os pedidos parecem vir do mesmo IP. */
     TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(0),
-    /** Groq (OpenAI-compatible). Vazio = IA desligada; o parse devolve ok:false. */
+    /** Groq (OpenAI-compatible). Vazio = IA desligada (503 amigável nos pedidos de IA). */
     GROQ_API_KEY: z.string().optional().default(''),
     /** Modelo do Groq (tem de suportar respostas em JSON). */
     GROQ_MODEL: z.string().default('llama-3.3-70b-versatile'),
-    /** Máx. pedidos POST /ai/parse-game por utilizador e por dia (UTC). */
+    /** Máx. pedidos de IA (parse-game, transcribe, assistente…) por utilizador e por dia (UTC). */
     AI_DAILY_LIMIT: z.coerce.number().int().min(1).max(100).default(10),
     /**
      * Segredo partilhado com o proxy da web (Next.js). A web fala com a API através dele,

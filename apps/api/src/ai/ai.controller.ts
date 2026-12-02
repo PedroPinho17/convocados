@@ -2,15 +2,16 @@ import {
   Body,
   Controller,
   HttpCode,
-  HttpException,
-  HttpStatus,
   Post,
+  Res,
   UploadedFile,
+  UseFilters,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import {
+  AI_REMAINING_HEADER,
   assistantRequestSchema,
   parseGameTextSchema,
   type AssistantReplyDto,
@@ -20,12 +21,13 @@ import {
   type TranscribeResultDto,
   type UserDto,
 } from '@convocados/shared';
-import type { Express } from 'express';
+import type { Express, Response } from 'express';
 import { memoryStorage } from 'multer';
 import { CurrentUser } from '../auth/auth.decorators.js';
 import { AiService, TRANSCRIBE_MAX_BYTES } from './ai.service.js';
 import { AssistantService } from './assistant.service.js';
 import { AssistantTools } from './assistant-tools.js';
+import { AudioTooLargeFilter } from './audio-too-large.filter.js';
 
 @Controller('ai')
 export class AiController {
@@ -42,27 +44,32 @@ export class AiController {
   @Post('transcribe')
   @HttpCode(200)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @UseFilters(AudioTooLargeFilter)
   @UseInterceptors(
     FileInterceptor('audio', {
       storage: memoryStorage(),
-      limits: { fileSize: TRANSCRIBE_MAX_BYTES },
+      limits: { fileSize: TRANSCRIBE_MAX_BYTES, files: 1 },
     }),
   )
-  transcribe(
+  async transcribe(
     @CurrentUser() user: UserDto,
     @UploadedFile() file: Express.Multer.File | undefined,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<TranscribeResultDto> {
-    return this.ai.transcribe(user.id, {
+    const { text, remainingToday } = await this.ai.transcribe(user.id, {
       buffer: file?.buffer ?? Buffer.alloc(0),
       mimetype: file?.mimetype ?? '',
       originalname: file?.originalname ?? '',
       size: file?.size ?? 0,
     });
+    res.setHeader(AI_REMAINING_HEADER, String(remainingToday));
+    return { text };
   }
 
   /**
    * Texto (voz / colar) → rascunho no formato do cartão do assistente.
-   * Reutiliza draft_game (sem duplicar lógica).
+   * Reutiliza draft_game (sem duplicar lógica). O grupo é verificado antes de
+   * gastar quota ou chamar o Groq.
    */
   @Post('parse-game')
   @HttpCode(200)
@@ -70,26 +77,21 @@ export class AiController {
   async parseGame(
     @CurrentUser() user: UserDto,
     @Body({ schema: parseGameTextSchema }) body: ParseGameTextInput,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<CreateGameDraftAction> {
-    if (!this.ai.hasApiKey) {
-      throw new HttpException(
-        'A IA não está ligada neste servidor. Podes criar o jogo no formulário Novo jogo.',
-        HttpStatus.SERVICE_UNAVAILABLE,
-      );
-    }
+    this.ai.assertEnabled();
+    const group = body.groupId
+      ? await this.tools.memberGroup(user.id, body.groupId)
+      : undefined;
+    const remainingToday = await this.ai.consumeOrThrow(user.id);
 
-    const quota = await this.ai.tryConsume(user.id);
-    if (quota === null) {
-      throw new HttpException(
-        `Já usaste os ${this.ai.limit} pedidos de IA de hoje. Volta amanhã. Podes criar o jogo no formulário Novo jogo.`,
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
-
-    return this.tools.draftFromText(user.id, {
+    const action = await this.tools.draftFromText(user.id, {
       text: body.text,
-      groupId: body.groupId,
+      group,
+      strict: true,
     });
+    res.setHeader(AI_REMAINING_HEADER, String(remainingToday));
+    return action;
   }
 
   @Post('assistant')
