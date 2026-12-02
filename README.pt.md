@@ -95,7 +95,7 @@ e reutiliza os serviços e as regras de permissão já existentes):
 - `who_has_not_paid` — só o organizador
 - `find_venues` — pesquisa de campos por texto/cidade
 - `draft_game` — devolve só uma ação `create_game_draft`; nunca cria o jogo (o cliente confirma no endpoint normal)
-- `get_group_best_slot` — melhor dia/hora e campo do grupo a partir da ocupação histórica (só membros; sem inventar dados)
+- `get_group_best_slot` — melhor dia/hora e campo do grupo a partir da ocupação histórica; recebe o nome do grupo como o utilizador o diz (procurado só nos grupos dele) ou o id (só membros; sem inventar dados)
 
 Segurança: no máximo 4 chamadas a ferramentas por pedido; argumentos validados com Zod; nunca se enviam emails,
 tokens nem dados privados de outros utilizadores ao LLM; respostas em pt-PT (ou inglês se a pergunta for em inglês).
@@ -103,13 +103,17 @@ Registam-se o nome da ferramenta e a latência, nunca o conteúdo das mensagens.
 
 ### Melhor dia, hora e campo
 
-`GET /groups/:id/best-slot` (só membros) ordena jogos passados não cancelados em Europe/Lisbon pela
-taxa média de ocupação (confirmados / vagas), depois pelo número de jogos e pela recência. Devolve o
-melhor dia/hora (ex.: «Quinta-feira às 21:00»), o melhor campo com `venueId` e até três opções. Com
-menos de 3 jogos passados → `enoughData: false` e sugestões a null. Só SQL/estatísticas — sem custo de
-LLM. A ferramenta do Assistente `get_group_best_slot` reutiliza o mesmo serviço. Nas páginas do grupo
-(web e telemóvel) há o cartão «Melhor horário e campo» com «Criar jogo neste horário» para pré-preencher
-o Novo jogo.
+`GET /groups/:id/best-slot` (só membros: 403 para quem não é, 404 se o grupo não existe) agrupa os
+jogos passados e não cancelados por dia da semana e hora local exata (`HH:MM`, Europe/Lisbon) e só conta
+os jogadores confirmados. Ordenação: um horário com pelo menos 2 jogos fica sempre à frente de um jogo
+isolado, por isso um jogo a 100% nunca ganha a um jogo semanal a 95%; depois a taxa média de ocupação
+(confirmados / vagas), o número de jogos e a recência. Os campos ordenam-se da mesma forma e só contam
+jogos ligados a um campo (`venueId`). Devolve o melhor dia/hora (ex.: «Quinta-feira às 21:30»), o melhor
+campo e até três opções. Com menos de 3 jogos passados → `enoughData: false` e sugestões a null. Só
+SQL/estatísticas — sem custo de LLM. A ferramenta do Assistente `get_group_best_slot` reutiliza o mesmo
+serviço. Nas páginas do grupo (web e telemóvel) há o cartão «Melhor horário e campo» com «Criar jogo
+neste horário», que pré-preenche o Novo jogo com a próxima ocorrência desse dia e hora (sempre no
+futuro, certa na mudança de hora) e o melhor campo.
 
 ### Criar jogo por voz
 
