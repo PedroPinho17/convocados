@@ -654,11 +654,27 @@ export function balanceTeams(
   return localSearch(snakeDraft(ordered, teamCount));
 }
 
-/** POST /ai/parse-game — mensagem colada (WhatsApp, SMS, etc.) */
+/**
+ * POST /ai/parse-game — texto (colar mensagem ou transcrição de voz) → rascunho
+ * no mesmo formato do cartão do assistente (`create_game_draft`).
+ */
+export const parseGameTextSchema = z.object({
+  text: z.string().trim().min(10).max(4000),
+  /** Grupo já escolhido (ex.: ecrã do grupo); tem de ser membro. */
+  groupId: z.string().uuid().optional(),
+});
+export type ParseGameTextInput = z.infer<typeof parseGameTextSchema>;
+
+/** @deprecated Use parseGameTextSchema (`text`). Mantido para aliases de cliente. */
 export const parseGameMessageSchema = z.object({
   message: z.string().trim().min(10).max(4000),
 });
 export type ParseGameMessageInput = z.infer<typeof parseGameMessageSchema>;
+
+/** POST /ai/transcribe — Whisper (Groq); nunca se regista o áudio nem a transcrição completa. */
+export type TranscribeResultDto = {
+  text: string;
+};
 
 /** POST /ai/assistant — chat com tool calling (máx. ~10 turnos, 500 chars/msg). */
 export const assistantMessageSchema = z.object({

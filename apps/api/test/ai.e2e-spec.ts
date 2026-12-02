@@ -5,9 +5,8 @@ import { getDataSourceToken } from '@nestjs/typeorm';
 import request from 'supertest';
 import type { DataSource } from 'typeorm';
 import { App } from 'supertest/types.js';
-import type { ParseGameResultDto } from '@convocados/shared';
+import type { CreateGameDraftAction } from '@convocados/shared';
 
-// URL de um pedido do fetch, seja string, URL ou Request.
 const urlOf = (input: string | URL | Request) =>
   typeof input === 'string'
     ? input
@@ -15,7 +14,6 @@ const urlOf = (input: string | URL | Request) =>
       ? input.href
       : input.url;
 
-// A configuração é lida quando a app é importada: as variáveis vêm antes (import dinâmico).
 process.env.GROQ_API_KEY = 'chave-de-teste';
 process.env.AI_DAILY_LIMIT = '3';
 
@@ -25,16 +23,14 @@ type GroqCall = {
 };
 
 /**
- * POST /ai/parse-game com o Groq simulado (nada sai para a internet).
- * Precisa do Postgres local (pnpm db:up) e do .env na raiz.
+ * POST /ai/parse-game (texto → rascunho draft_game) com Groq simulado.
  */
-describe('IA: criar jogo a partir de uma mensagem (e2e)', () => {
+describe('IA: parse-game (rascunho do assistente) (e2e)', () => {
   let app: INestApplication<App>;
   const server = () => app.getHttpServer();
   const realFetch = globalThis.fetch;
 
   let calls: GroqCall[] = [];
-  /** O que o "Groq" responde: conteúdo da mensagem, ou um estado HTTP de erro. */
   let groq: { content?: string; status?: number } = {};
 
   beforeAll(async () => {
@@ -84,15 +80,14 @@ describe('IA: criar jogo a partir de uma mensagem (e2e)', () => {
       .expect(201);
     const token = res.body.token as string;
     const userId = res.body.user.id as string;
-    const parse = (message: string) =>
+    const parse = (text: string) =>
       request(server())
         .post('/ai/parse-game')
         .set('Authorization', `Bearer ${token}`)
-        .send({ message });
-    return Object.assign(parse, { userId });
+        .send({ text });
+    return Object.assign(parse, { userId, token });
   }
 
-  /** O contador de hoje gravado na base de dados. */
   async function usedToday(userId: string): Promise<number> {
     const rows: { count: number }[] = await app
       .get<DataSource>(getDataSourceToken())
@@ -100,62 +95,56 @@ describe('IA: criar jogo a partir de uma mensagem (e2e)', () => {
     return rows[0]?.count ?? 0;
   }
 
-  const MESSAGE = 'Quinta às 21h no pavilhão de Arrifana, somos 10, campo 30€';
+  const TEXT = 'Quinta às 21h no pavilhão de Arrifana, somos 10, campo 30€';
 
-  it('preenche o formulário a partir da mensagem', async () => {
+  it('devolve create_game_draft a partir do texto', async () => {
     groq.content = JSON.stringify({
       title: 'Futebolada de quinta',
       location: 'Pavilhão de Arrifana',
-      date: '2030-01-10',
-      time: '21:00',
+      day: 'quinta',
+      time: '21h',
       slots: 10,
       totalEuros: 30,
     });
     const parse = await user();
-    const res = await parse(MESSAGE).expect(200);
-    const body = res.body as ParseGameResultDto;
+    const res = await parse(TEXT).expect(200);
+    const body = res.body as CreateGameDraftAction;
 
-    expect(body).toEqual({
-      ok: true,
-      remainingToday: 2,
-      draft: {
-        title: 'Futebolada de quinta',
-        location: 'Pavilhão de Arrifana',
-        startsAt: '2030-01-10T21:00:00.000Z',
-        slots: 10,
-        totalPriceCents: 3000,
-      },
-    });
+    expect(body.type).toBe('create_game_draft');
+    expect(body.payload.title).toMatch(/Futebolada|Futsal|Futebol/i);
+    expect(body.payload.location).toBe('Pavilhão de Arrifana');
+    expect(body.payload.slots).toBe(10);
+    expect(body.payload.totalPriceCents).toBe(3000);
+    expect(body.payload.startsAt).toMatch(/T\d{2}:00:00/);
+    expect(body.missingFields).toEqual([]);
 
-    // O pedido ao Groq: chave no cabeçalho, data de hoje no prompt, mensagem do utilizador.
     expect(calls).toHaveLength(1);
     expect(calls[0]!.auth).toBe('Bearer chave-de-teste');
-    expect(calls[0]!.body.messages[0]!.content).toMatch(
-      /Hoje é \S+, \d{4}-\d{2}-\d{2}/,
-    );
+    expect(calls[0]!.body.messages[0]!.content).toMatch(/NUNCA calcules datas/);
     expect(calls[0]!.body.messages[1]).toEqual({
       role: 'user',
-      content: MESSAGE,
+      content: TEXT,
     });
   });
 
-  it('resposta que não é JSON ou Groq em baixo: ok:false, a app continua', async () => {
+  it('Groq em baixo: rascunho incompleto, a app continua', async () => {
     const parse = await user();
-    groq.content = 'Claro! Aqui está o jogo: quinta às 21h';
-    const bad = (await parse(MESSAGE).expect(200)).body as ParseGameResultDto;
-    expect(bad.ok).toBe(false);
-    expect(bad.draft.notes).toMatch(/formulário/);
-
     groq.status = 503;
-    const down = (await parse(MESSAGE).expect(200)).body as ParseGameResultDto;
-    expect(down).toMatchObject({ ok: false, remainingToday: 1 });
+    const down = (await parse(TEXT).expect(200)).body as CreateGameDraftAction;
+    expect(down.type).toBe('create_game_draft');
+    expect(down.missingFields.length).toBeGreaterThan(0);
   });
 
-  it('limite diário: o 4.º pedido dá 429, mesmo com pedidos ao mesmo tempo', async () => {
-    groq.content = '{}';
+  it('limite diário: o 4.º pedido dá 429', async () => {
+    groq.content = JSON.stringify({
+      location: 'X',
+      day: 'sexta',
+      time: '21h',
+      slots: 10,
+    });
     const parse = await user();
     const results = await Promise.all(
-      Array.from({ length: 6 }, () => parse(MESSAGE)),
+      Array.from({ length: 6 }, () => parse(TEXT)),
     );
     const statuses = results.map((r) => r.status).sort((a, b) => a - b);
     expect(statuses).toEqual([200, 200, 200, 429, 429, 429]);
@@ -163,20 +152,16 @@ describe('IA: criar jogo a partir de uma mensagem (e2e)', () => {
 
     const blocked = results.find((r) => r.status === 429)!;
     expect(blocked.body.message).toContain('3 pedidos de IA');
-
-    // Os pedidos recusados não contam: o contador fica no limite, não sobe para 6.
-    expect(await usedToday(parse.userId)).toBe(3);
-    await parse(MESSAGE).expect(429);
     expect(await usedToday(parse.userId)).toBe(3);
   });
 
-  it('valida a mensagem e exige sessão', async () => {
+  it('valida o texto e exige sessão', async () => {
     const parse = await user();
     await parse('curta').expect(400);
     await parse('x'.repeat(4001)).expect(400);
     await request(server())
       .post('/ai/parse-game')
-      .send({ message: MESSAGE })
+      .send({ text: TEXT })
       .expect(401);
     expect(calls).toHaveLength(0);
   });

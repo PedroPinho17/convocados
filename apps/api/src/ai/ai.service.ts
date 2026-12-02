@@ -1,14 +1,59 @@
-import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
-import type { ParseGameResultDto } from '@convocados/shared';
+import type { ParseGameResultDto, TranscribeResultDto } from '@convocados/shared';
 import type { Env } from '../config.js';
 import { buildSystemPrompt, isUsable, toDraft } from './ai-draft.js';
 
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
+const GROQ_TRANSCRIBE_URL =
+  'https://api.groq.com/openai/v1/audio/transcriptions';
 /** Mais do que isto e a pessoa já preferia ter escrito à mão. */
 const GROQ_TIMEOUT_MS = 15_000;
+const GROQ_TRANSCRIBE_TIMEOUT_MS = 30_000;
+const WHISPER_MODEL = 'whisper-large-v3-turbo';
+
+/** Limite alinhado com o free tier Groq Whisper. */
+export const TRANSCRIBE_MAX_BYTES = 25 * 1024 * 1024;
+
+const TRANSCRIBE_MIME = new Set([
+  'audio/webm',
+  'audio/ogg',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/mp4',
+  'audio/m4a',
+  'audio/x-m4a',
+  'audio/wav',
+  'audio/wave',
+  'audio/x-wav',
+  'video/webm',
+]);
+
+const TRANSCRIBE_EXT = new Set([
+  '.webm',
+  '.ogg',
+  '.mp3',
+  '.mp4',
+  '.m4a',
+  '.wav',
+  '.mpeg',
+  '.mpga',
+]);
+
+export type TranscribeFile = {
+  buffer: Buffer;
+  mimetype: string;
+  originalname: string;
+  size: number;
+};
 
 /** Dia UTC (AAAA-MM-DD): o limite diário renova à meia-noite UTC. */
 const utcDay = (now: Date) => now.toISOString().slice(0, 10);
@@ -158,6 +203,101 @@ export class AiService {
     };
   }
 
+  /**
+   * Whisper (Groq): áudio → texto. Não regista o áudio nem a transcrição completa.
+   * Valida tipo e tamanho; a duração ~60 s é orientação do cliente.
+   */
+  async transcribe(
+    userId: string,
+    file: TranscribeFile,
+    now = new Date(),
+  ): Promise<TranscribeResultDto> {
+    if (!this.apiKey) {
+      throw new HttpException(
+        'A IA não está ligada neste servidor. Podes criar o jogo no formulário Novo jogo.',
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
+
+    this.assertTranscribeFile(file);
+
+    const quota = await this.tryConsume(userId, now);
+    if (quota === null) {
+      throw new HttpException(
+        `Já usaste os ${this.dailyLimit} pedidos de IA de hoje. Volta amanhã. Podes criar o jogo no formulário Novo jogo.`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    const form = new FormData();
+    const blob = new Blob([new Uint8Array(file.buffer)], {
+      type: file.mimetype || 'application/octet-stream',
+    });
+    const filename =
+      file.originalname?.trim() ||
+      `audio${extFromMime(file.mimetype) || '.webm'}`;
+    form.append('file', blob, filename);
+    form.append('model', WHISPER_MODEL);
+    form.append('language', 'pt');
+    form.append('response_format', 'json');
+
+    try {
+      const res = await fetch(GROQ_TRANSCRIBE_URL, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${this.apiKey}` },
+        body: form,
+        signal: AbortSignal.timeout(GROQ_TRANSCRIBE_TIMEOUT_MS),
+      });
+      if (!res.ok) {
+        throw new Error(`Groq Whisper respondeu ${res.status}`);
+      }
+      const data = (await res.json()) as { text?: unknown };
+      const text =
+        typeof data.text === 'string' ? data.text.trim() : '';
+      if (!text) {
+        throw new BadRequestException(
+          'Não conseguimos ouvir nada. Tenta gravar outra vez.',
+        );
+      }
+      this.logger.log(
+        `transcribe user=${userId} bytes=${file.size} chars=${text.length}`,
+      );
+      return { text };
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      this.logger.warn(
+        `transcribe falhou user=${userId} bytes=${file.size}: ${(err as Error).message}`,
+      );
+      throw new HttpException(
+        'A transcrição falhou. Tenta daqui a pouco.',
+        HttpStatus.BAD_GATEWAY,
+      );
+    }
+  }
+
+  /** Tipo MIME / extensão e tamanho (máx. 25 MB). */
+  assertTranscribeFile(file: TranscribeFile | undefined | null): void {
+    if (!file || !file.buffer?.length) {
+      throw new BadRequestException(
+        'Envia um ficheiro de áudio (campo "audio").',
+      );
+    }
+    if (file.size > TRANSCRIBE_MAX_BYTES) {
+      throw new BadRequestException(
+        'O áudio é demasiado grande (máximo 25 MB).',
+      );
+    }
+    const mime = (file.mimetype || '').toLowerCase().split(';')[0]!.trim();
+    const ext = extname(file.originalname || '').toLowerCase();
+    const mimeOk = mime.length > 0 && TRANSCRIBE_MIME.has(mime);
+    const extOk = ext.length > 0 && TRANSCRIBE_EXT.has(ext);
+    if (!mimeOk && !extOk) {
+      throw new BadRequestException(
+        'Formato de áudio não suportado. Usa webm, ogg, m4a, mp3 ou wav.',
+      );
+    }
+  }
+
   async parseGame(
     userId: string,
     message: string,
@@ -217,5 +357,34 @@ export class AiService {
       [userId, utcDay(now), this.dailyLimit],
     );
     return rows[0]?.count ?? null;
+  }
+}
+
+function extname(name: string): string {
+  const i = name.lastIndexOf('.');
+  return i >= 0 ? name.slice(i) : '';
+}
+
+function extFromMime(mime: string): string | null {
+  const base = mime.toLowerCase().split(';')[0]!.trim();
+  switch (base) {
+    case 'audio/webm':
+    case 'video/webm':
+      return '.webm';
+    case 'audio/ogg':
+      return '.ogg';
+    case 'audio/mpeg':
+    case 'audio/mp3':
+      return '.mp3';
+    case 'audio/mp4':
+    case 'audio/m4a':
+    case 'audio/x-m4a':
+      return '.m4a';
+    case 'audio/wav':
+    case 'audio/wave':
+    case 'audio/x-wav':
+      return '.wav';
+    default:
+      return null;
   }
 }

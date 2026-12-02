@@ -102,6 +102,8 @@ describe('segurança (e2e)', () => {
         ['get', '/push/reminders'],
         ['put', '/push/reminders'],
         ['post', '/ai/parse-game'],
+        ['post', '/ai/transcribe'],
+        ['post', '/ai/assistant'],
         ['post', `/games/${id}/cancel`],
         ['delete', '/account'],
         ['get', '/auth/socket-token'],

@@ -4,6 +4,7 @@ import {
   SPORTS,
   formatPlayerGameResult,
   type AssistantAction,
+  type CreateGameDraftAction,
   type Sport,
   type VenueSearchQuery,
 } from '@convocados/shared';
@@ -469,20 +470,56 @@ export class AssistantTools {
     userId: string,
     now: Date,
   ): Promise<ToolRunResult> {
+    if (args.text && !this.ai.hasApiKey) {
+      return {
+        content: {
+          error: 'A IA não está ligada neste servidor.',
+          draft: args.fields ?? {},
+        },
+      };
+    }
+
+    const action = await this.draftFromText(
+      userId,
+      { text: args.text, fields: args.fields },
+      now,
+    );
+
+    return {
+      content: {
+        ok: action.missingFields.length === 0,
+        draft: action.payload,
+        missingFields: action.missingFields,
+        needsVenue: action.needsVenue ?? false,
+        note:
+          action.missingFields.length === 0
+            ? 'Rascunho completo. O utilizador confirma no cartão abaixo.'
+            : `Faltam: ${action.missingFields.join(', ')}. Pergunta só esses campos.`,
+      },
+      actions: [action],
+    };
+  }
+
+  /**
+   * Mesma lógica do tool draft_game: extrai campos, resolve dia/hora, grupos e
+   * campos. Usado pelo assistente e por POST /ai/parse-game (voz / texto).
+   */
+  async draftFromText(
+    userId: string,
+    opts: {
+      text?: string;
+      fields?: z.infer<typeof draftGameFieldsSchema>;
+      /** Grupo explícito (tem de ser membro — senão ForbiddenException). */
+      groupId?: string;
+    },
+    now = new Date(),
+  ): Promise<CreateGameDraftAction> {
     let raw: unknown = {};
-    if (args.text) {
-      if (!this.ai.hasApiKey) {
-        return {
-          content: {
-            error: 'A IA não está ligada neste servidor.',
-            draft: args.fields ?? {},
-          },
-        };
-      }
+    if (opts.text) {
       try {
         const content = await this.ai.chat({
           system: buildDraftExtractPrompt(now),
-          user: args.text,
+          user: opts.text,
           json: true,
         });
         raw = JSON.parse(content) as unknown;
@@ -491,14 +528,25 @@ export class AssistantTools {
       }
     }
 
+    let forcedGroup: { id: string; name: string } | null = null;
+    if (opts.groupId) {
+      await this.groups.assertMember(opts.groupId, userId);
+      const mine = await this.groups.listMine(userId);
+      const hit = mine.find((g) => g.id === opts.groupId);
+      if (!hit) {
+        throw new ForbiddenException('Não és membro deste grupo.');
+      }
+      forcedGroup = { id: hit.id, name: hit.name };
+    }
+
     const sportHint =
-      args.fields?.sport ??
+      opts.fields?.sport ??
       (typeof (raw as { sport?: unknown }).sport === 'string'
         ? (raw as { sport: string }).sport
         : undefined);
     const defaults = await this.draftDefaults(userId, now, sportHint);
     const locationHint =
-      args.fields?.location ??
+      opts.fields?.location ??
       (typeof (raw as { location?: unknown }).location === 'string'
         ? (raw as { location: string }).location
         : undefined);
@@ -513,13 +561,15 @@ export class AssistantTools {
       : [];
 
     const groupName =
-      args.fields?.groupName ??
+      opts.fields?.groupName ??
       (typeof (raw as { groupName?: unknown }).groupName === 'string'
         ? (raw as { groupName: string }).groupName
         : undefined);
-    const matched = groupName
-      ? await this.matchGroup(userId, groupName)
-      : null;
+    const matched = forcedGroup
+      ? forcedGroup
+      : groupName
+        ? await this.matchGroup(userId, groupName)
+        : null;
 
     const built = buildAssistantDraft({
       raw,
@@ -528,30 +578,16 @@ export class AssistantTools {
       venues,
       groupId: matched?.id ?? null,
       groupName: matched?.name ?? null,
-      fields: args.fields,
+      fields: opts.fields,
     });
 
-    const action: AssistantAction = {
+    return {
       type: 'create_game_draft',
       payload: built.payload,
       missingFields: built.missingFields,
       needsVenue: built.needsVenue || undefined,
       venueOptions:
         built.venueOptions.length > 0 ? built.venueOptions : undefined,
-    };
-
-    return {
-      content: {
-        ok: built.missingFields.length === 0,
-        draft: built.payload,
-        missingFields: built.missingFields,
-        needsVenue: built.needsVenue,
-        note:
-          built.missingFields.length === 0
-            ? 'Rascunho completo. O utilizador confirma no cartão abaixo.'
-            : `Faltam: ${built.missingFields.join(', ')}. Pergunta só esses campos.`,
-      },
-      actions: [action],
     };
   }
 
