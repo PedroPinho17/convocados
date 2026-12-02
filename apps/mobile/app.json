@@ -2,7 +2,7 @@
   "expo": {
     "name": "Convocados",
     "slug": "convocados",
-    "version": "1.0.2",
+    "version": "1.1.0",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "convocados",
@@ -18,7 +18,7 @@
     "android": {
       "package": "com.pedropinho.convocados",
       "googleServicesFile": "./google-services.json",
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#15803d",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
