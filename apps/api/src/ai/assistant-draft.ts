@@ -1,15 +1,16 @@
 import { z } from 'zod';
 import {
+  LISBON_TIME_ZONE,
   SPORTS,
   createGameSchema,
+  lisbonClock,
   sportSchema,
   type AssistantDraftMissingField,
   type AssistantVenueOption,
   type ParsedGameDraft,
   type Sport,
 } from '@convocados/shared';
-import { lisbonClock, resolveRelativeWhen } from './resolve-when.js';
-import { TIME_ZONE } from './ai-draft.js';
+import { resolveRelativeWhen } from './resolve-when.js';
 
 /**
  * Campos que o modelo / a ferramenta podem enviar: dia e hora relativos,
@@ -59,7 +60,7 @@ export function buildDraftExtractPrompt(now: Date): string {
     'sábado',
   ];
   return `És um extrator de dados para a app Convocados (jogos amadores em Portugal).
-Agora são ${c.time} de ${weekdayNames[c.weekday]}, ${c.date}, fuso ${TIME_ZONE}.
+Agora são ${c.time} de ${weekdayNames[c.weekday]}, ${c.date}, fuso ${LISBON_TIME_ZONE}.
 NUNCA calcules datas de calendário (AAAA-MM-DD). Devolve APENAS JSON com:
 - "sport": football|futsal|padel|tennis|basketball|volleyball|other (omissão = football)
 - "title": título curto, ou omite (nós geramos)

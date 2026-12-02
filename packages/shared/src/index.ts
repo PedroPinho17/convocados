@@ -849,10 +849,11 @@ export type GroupInviteDto = { name: string; sport: Sport; memberCount: number }
 /** Mínimo de jogos passados (não cancelados) para sugerir horário/campo. */
 export const GROUP_BEST_SLOT_MIN_GAMES = 3;
 
-/** Slot dia+hora (fuso Europe/Lisbon). weekday: 0=domingo … 6=sábado. */
+/** Slot dia + hora:minuto (fuso Europe/Lisbon). weekday: 0=domingo … 6=sábado. */
 export type GroupBestDayTimeDto = {
   weekday: number;
   hour: number;
+  minute: number;
   label: string;
   avgFillRate: number;
   avgConfirmed: number;
@@ -886,15 +887,25 @@ const LISBON_WEEKDAY_LABELS = [
   "Sábado",
 ] as const;
 
-export function formatGroupSlotLabel(weekday: number, hour: number): string {
-  const day =
-    LISBON_WEEKDAY_LABELS[weekday] ?? LISBON_WEEKDAY_LABELS[0]!;
-  return `${day} às ${String(hour).padStart(2, "0")}:00`;
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/** "Quinta-feira às 21:30" */
+export function formatGroupSlotLabel(weekday: number, hour: number, minute = 0): string {
+  const day = LISBON_WEEKDAY_LABELS[weekday] ?? LISBON_WEEKDAY_LABELS[0]!;
+  return `${day} às ${pad2(hour)}:${pad2(minute)}`;
 }
 
-function lisbonPartsShared(at: Date) {
+// ---------------------------------------------------------------------------
+// Fuso de Portugal (Europe/Lisbon): uma só implementação para a API e as apps.
+// A conversão local → UTC é feita aqui (com hora de verão), nunca pelo LLM.
+// ---------------------------------------------------------------------------
+
+export const LISBON_TIME_ZONE = "Europe/Lisbon";
+
+/** Partes da data/hora de um instante em Portugal. weekday: 0=domingo … 6=sábado. */
+export function lisbonClock(at: Date) {
   const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Lisbon",
+    timeZone: LISBON_TIME_ZONE,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -915,58 +926,89 @@ function lisbonPartsShared(at: Date) {
   };
 }
 
-function lisbonLocalToUtcIso(date: string, time: string): string | null {
+/**
+ * "2030-07-10" + "21:00" em Portugal → ISO UTC (trata a hora de verão).
+ * null se a data ou a hora não existem (31 de fevereiro, 01:30 no dia da mudança de hora).
+ */
+export function lisbonToUtcIso(date: string, time: string): string | null {
   const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   const t = /^(\d{1,2}):(\d{2})$/.exec(time);
   if (!d || !t) return null;
-  const y = Number(d[1]);
-  const mo = Number(d[2]);
-  const da = Number(d[3]);
-  const h = Number(t[1]);
-  const mi = Number(t[2]);
+  const [y, mo, da, h, mi] = [d[1], d[2], d[3], t[1], t[2]].map(Number) as [
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
   if (h > 23 || mi > 59) return null;
+
   const wanted = Date.UTC(y, mo - 1, da, h, mi);
+  // O instante cuja hora em Portugal é a pedida: tirar o desvio de Portugal nesse dia.
   let guess = wanted;
   for (let i = 0; i < 2; i++) {
-    const p = lisbonPartsShared(new Date(guess));
+    const p = lisbonClock(new Date(guess));
     const shown = Date.parse(`${p.date}T${p.time}:00Z`);
     guess += wanted - shown;
   }
-  const check = lisbonPartsShared(new Date(guess));
-  const hh = String(h).padStart(2, "0");
-  if (check.date !== date || check.time !== `${hh}:${String(mi).padStart(2, "0")}`) {
-    return null;
-  }
+  const check = lisbonClock(new Date(guess));
+  if (check.date !== date || check.time !== `${pad2(h)}:${t[2]}`) return null;
   return new Date(guess).toISOString();
 }
 
-function addLisbonCalendarDays(dateYmd: string, days: number): string {
-  const [y, m, d] = dateYmd.split("-").map(Number) as [number, number, number];
-  const utc = new Date(Date.UTC(y, m - 1, d + days));
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${utc.getUTCFullYear()}-${pad(utc.getUTCMonth() + 1)}-${pad(utc.getUTCDate())}`;
+/** Soma dias a uma data AAAA-MM-DD (calendário civil, sem fuso). */
+export function addLisbonDays(date: string, days: number): string {
+  const [y, m, d] = date.split("-").map(Number) as [number, number, number];
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
 }
 
 /**
- * Próxima ocorrência de um dia da semana + hora em Europe/Lisbon (ISO UTC).
- * Se hoje for esse dia e a hora ainda não passou, usa hoje; senão a próxima.
+ * Hora local → ISO UTC. Se essa hora não existe (salto para a hora de verão,
+ * 01:00 → 02:00), devolve o primeiro instante válido a seguir (02:00).
+ */
+function lisbonToUtcIsoOrNext(date: string, hour: number, minute: number): string {
+  for (let m = hour * 60 + minute; m < 24 * 60; m++) {
+    const iso = lisbonToUtcIso(date, `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`);
+    if (iso) return iso;
+  }
+  // Nunca acontece em Portugal (o salto é de 1 hora, longe da meia-noite).
+  return lisbonToUtcIso(addLisbonDays(date, 1), "00:00")!;
+}
+
+/**
+ * Próxima ocorrência de um dia da semana + hora:minuto em Europe/Lisbon (ISO UTC),
+ * sempre estritamente depois de `from`: hoje se ainda não passou, senão daqui a 7 dias.
  */
 export function nextLisbonWeekdayHour(
   weekday: number,
   hour: number,
+  minute = 0,
   from = new Date(),
 ): string {
-  const now = lisbonPartsShared(from);
-  let delta = (weekday - now.weekday + 7) % 7;
-  if (delta === 0 && (now.hour > hour || (now.hour === hour && now.minute > 0))) {
-    delta = 7;
+  const today = lisbonClock(from);
+  let delta = (weekday - today.weekday + 7) % 7;
+  for (;;) {
+    const iso = lisbonToUtcIsoOrNext(addLisbonDays(today.date, delta), hour, minute);
+    if (Date.parse(iso) > from.getTime()) return iso;
+    delta += 7;
   }
-  const date = addLisbonCalendarDays(now.date, delta);
-  const time = `${String(hour).padStart(2, "0")}:00`;
-  return (
-    lisbonLocalToUtcIso(date, time) ??
-    new Date(from.getTime() + delta * 86_400_000).toISOString()
-  );
+}
+
+/**
+ * Rascunho para "Criar jogo neste horário": próxima ocorrência do melhor horário
+ * e o melhor campo. null quando ainda não há sugestão (enoughData false).
+ */
+export function bestSlotDraft(dto: GroupBestSlotDto, from = new Date()): ParsedGameDraft | null {
+  const slot = dto.enoughData ? dto.bestDayTime : null;
+  if (!slot) return null;
+  const venue = dto.bestVenue;
+  return {
+    startsAt: nextLisbonWeekdayHour(slot.weekday, slot.hour, slot.minute, from),
+    venueId: venue?.id ?? null,
+    location: venue?.name,
+    venueName: venue?.name,
+  };
 }
 
 // ---------------------------------------------------------------------------

@@ -1,4 +1,8 @@
-import { TIME_ZONE, lisbonToUtcIso } from './ai-draft.js';
+import {
+  addLisbonDays,
+  lisbonClock,
+  lisbonToUtcIso,
+} from '@convocados/shared';
 
 /** Nomes de dias (pt-PT) → 0=domingo … 6=sábado. */
 const WEEKDAY_ALIASES: Record<string, number> = {
@@ -35,30 +39,6 @@ const WEEKDAY_NAMES = [
   'sexta',
   'sábado',
 ];
-
-/** Partes da data/hora num instante, em Portugal. */
-export function lisbonClock(at: Date) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: TIME_ZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-    weekday: 'short',
-  }).formatToParts(at);
-  const get = (type: string) => parts.find((p) => p.type === type)!.value;
-  return {
-    date: `${get('year')}-${get('month')}-${get('day')}`,
-    time: `${get('hour')}:${get('minute')}`,
-    weekday: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(
-      get('weekday'),
-    ),
-    hour: Number(get('hour')),
-    minute: Number(get('minute')),
-  };
-}
 
 /** Normaliza texto pt (minúsculas, sem acentos). */
 export function foldPt(s: string): string {
@@ -217,15 +197,4 @@ export function resolveRelativeWhen(
     time,
     weekdayName: WEEKDAY_NAMES[wd]!,
   };
-}
-
-/** Soma dias a uma data AAAA-MM-DD (calendário civil, sem fuso). */
-export function addLisbonDays(date: string, days: number): string {
-  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
-  const utc = Date.UTC(y, m - 1, d + days);
-  const dt = new Date(utc);
-  const yy = dt.getUTCFullYear();
-  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(dt.getUTCDate()).padStart(2, '0');
-  return `${yy}-${mm}-${dd}`;
 }

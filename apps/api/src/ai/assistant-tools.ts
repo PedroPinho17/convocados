@@ -68,9 +68,14 @@ export const draftGameArgsSchema = z
     message: 'Indica text ou fields.',
   });
 
-export const getGroupBestSlotArgsSchema = z.object({
-  groupId: z.string().uuid(),
-});
+export const getGroupBestSlotArgsSchema = z
+  .object({
+    groupName: z.string().trim().min(1).max(80).optional(),
+    groupId: z.string().uuid().optional(),
+  })
+  .refine((a) => a.groupName || a.groupId, {
+    message: 'Indica groupName ou groupId.',
+  });
 
 export const TOOL_ARG_SCHEMAS = {
   get_my_stats: getMyStatsArgsSchema,
@@ -215,13 +220,20 @@ export const ASSISTANT_TOOL_DEFS = [
     function: {
       name: 'get_group_best_slot',
       description:
-        'Melhor dia, hora e campo de um grupo com base no histórico de jogos (taxa de ocupação). Só para grupos de que o utilizador é membro. Não inventa dados se houver poucos jogos.',
+        'Melhor dia, hora e campo de um grupo com base no histórico de jogos (taxa de ocupação). Usa groupName com o nome do grupo que o utilizador disse (ex.: "Malta de quinta"); só procura nos grupos de que é membro. Não inventa dados se houver poucos jogos.',
       parameters: {
         type: 'object',
         properties: {
-          groupId: { type: 'string', format: 'uuid' },
+          groupName: {
+            type: 'string',
+            description: 'Nome do grupo, como o utilizador o escreveu.',
+          },
+          groupId: {
+            type: 'string',
+            format: 'uuid',
+            description: 'Só se já tiveres o id exato do grupo; nunca inventes.',
+          },
         },
-        required: ['groupId'],
       },
     },
   },
@@ -318,20 +330,18 @@ export class AssistantTools {
             ),
           };
         case 'draft_game':
-          return this.draftGame(
+          // await: senão um erro escapa ao catch abaixo (forbidden / notFound).
+          return await this.draftGame(
             parsed.data as z.infer<typeof draftGameArgsSchema>,
             userId,
             now,
           );
         case 'get_group_best_slot':
-          return {
-            content: await this.bestSlot.forGroup(
-              (parsed.data as z.infer<typeof getGroupBestSlotArgsSchema>)
-                .groupId,
-              userId,
-              now,
-            ),
-          };
+          return await this.groupBestSlot(
+            parsed.data as z.infer<typeof getGroupBestSlotArgsSchema>,
+            userId,
+            now,
+          );
       }
     } catch (err) {
       if (err instanceof ForbiddenException) {
@@ -670,6 +680,34 @@ export class AssistantTools {
       sport: last.sport,
       subs: last.subs ?? 2,
       totalPriceCents: last.totalPriceCents,
+    };
+  }
+
+  /**
+   * Melhor horário de um grupo pelo nome (o modelo não conhece ids) ou pelo id.
+   * O nome só é procurado nos grupos do utilizador; a pertença é sempre
+   * verificada por BestSlotService.forGroup (403 / 404).
+   */
+  async groupBestSlot(
+    args: z.infer<typeof getGroupBestSlotArgsSchema>,
+    userId: string,
+    now: Date,
+  ): Promise<ToolRunResult> {
+    let groupId = args.groupId;
+    if (!groupId && args.groupName) {
+      const match = await this.matchGroup(userId, args.groupName);
+      if (!match) {
+        return {
+          content: {
+            notFound: true,
+            error: 'Não encontrei esse grupo entre os teus.',
+          },
+        };
+      }
+      groupId = match.id;
+    }
+    return {
+      content: await this.bestSlot.forGroup(groupId!, userId, now),
     };
   }
 

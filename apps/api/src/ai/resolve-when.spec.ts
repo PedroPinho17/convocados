@@ -1,8 +1,5 @@
-import {
-  parseTimePt,
-  resolveRelativeWhen,
-  lisbonClock,
-} from './resolve-when.js';
+import { lisbonClock } from '@convocados/shared';
+import { parseTimePt, resolveRelativeWhen } from './resolve-when.js';
 
 /** Segunda-feira, 30 de novembro de 2026, 10:00 em Portugal (inverno = UTC). */
 const MON = new Date('2026-11-30T10:00:00.000Z');

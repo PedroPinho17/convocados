@@ -53,7 +53,7 @@ export class GroupsController {
 
   /**
    * Melhor dia/hora/campo do grupo (histórico determinístico).
-   * Tem de ficar antes de GET :id para o Nest não capturar "best-slot" como uuid.
+   * Só membros (403 / 404 com as mensagens de requireMine).
    */
   @Get(':id/best-slot')
   bestSlotForGroup(
