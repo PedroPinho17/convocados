@@ -10,8 +10,9 @@ import type {
   RatingDto,
   UpsertRatingInput,
   GenerateTeamsInput,
-  ParseGameMessageInput,
-  ParseGameResultDto,
+  ParseGameTextInput,
+  CreateGameDraftAction,
+  TranscribeResultDto,
   ForgotPasswordInput,
   ResetPasswordInput,
   DeleteAccountInput,
@@ -135,8 +136,18 @@ export const upsertRating = (gameId: string, input: UpsertRatingInput) =>
 export const generateTeams = (gameId: string, input: GenerateTeamsInput = {}) =>
   request<GameDetailDto>(`/games/${gameId}/teams`, json(input));
 
-export const parseGameMessage = (input: ParseGameMessageInput) =>
-  request<ParseGameResultDto>("/ai/parse-game", json(input));
+export const parseGameText = (input: ParseGameTextInput) =>
+  request<CreateGameDraftAction>("/ai/parse-game", json(input));
+
+/** @deprecated Use parseGameText. */
+export const parseGameMessage = (input: { message: string; groupId?: string }) =>
+  parseGameText({ text: input.message, groupId: input.groupId });
+
+export const transcribeAudio = (blob: Blob, filename = "audio.webm") => {
+  const body = new FormData();
+  body.append("audio", blob, filename);
+  return request<TranscribeResultDto>("/ai/transcribe", { method: "POST", body });
+};
 
 export const askAssistant = (input: AssistantRequestInput) =>
   request<AssistantReplyDto>("/ai/assistant", json(input));

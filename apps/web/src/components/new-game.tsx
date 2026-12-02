@@ -2,11 +2,12 @@
 
 import { useState } from "react";
 import type { CreateGameInput, GroupDto, ParsedGameDraft } from "@convocados/shared";
-import { ApiError, parseGameMessage } from "@/lib/api";
+import { ApiError, parseGameText } from "@/lib/api";
 import { GameForm } from "@/components/game-form";
+import { VoiceGameFlow } from "@/components/voice-game-flow";
 import { Button, Notice, cn, inputClass, labelClass } from "@/components/ui";
 
-type Mode = "manual" | "paste";
+type Mode = "manual" | "paste" | "voice";
 
 type Props = {
   onCreate: (input: CreateGameInput) => Promise<void>;
@@ -19,8 +20,7 @@ type Props = {
 };
 
 /**
- * Criar um jogo de uma de duas formas: preencher à mão, ou colar a mensagem do grupo
- * e a IA preenche. Depois da IA, volta ao formulário já preenchido, para rever e criar.
+ * Criar um jogo: formulário, colar mensagem, ou por voz.
  */
 export function NewGame({ onCreate, groups, groupId, initialDraft }: Props) {
   const [mode, setMode] = useState<Mode>("manual");
@@ -40,19 +40,22 @@ export function NewGame({ onCreate, groups, groupId, initialDraft }: Props) {
     setError(null);
     setAiPending(true);
     try {
-      const result = await parseGameMessage({ message: paste });
-      setDraft(result.draft);
+      const action = await parseGameText({
+        text: paste,
+        ...(groupId ? { groupId } : {}),
+      });
+      setDraft(action.payload);
       setFormKey((k) => k + 1);
       setMode("manual");
       setAiInfo(
-        result.ok
+        action.missingFields.length === 0
           ? {
               tone: "ok",
-              text: `A IA preencheu o formulário: revê e carrega em Criar jogo. Restam ${result.remainingToday} pedidos hoje.`,
+              text: "A IA preencheu o formulário: revê e carrega em Criar jogo.",
             }
           : {
               tone: "warn",
-              text: `A IA não conseguiu ler tudo: completa o formulário. Restam ${result.remainingToday} pedidos hoje.`,
+              text: "A IA não conseguiu ler tudo: completa o formulário.",
             },
       );
     } catch (err) {
@@ -91,9 +94,14 @@ export function NewGame({ onCreate, groups, groupId, initialDraft }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div role="tablist" aria-label="Como queres criar o jogo" className="flex gap-1 rounded-xl bg-surface-2 p-1 ring-1 ring-line">
-        {tab("manual", "Preencher à mão")}
-        {tab("paste", "Colar mensagem")}
+      <div
+        role="tablist"
+        aria-label="Como queres criar o jogo"
+        className="flex gap-1 rounded-xl bg-surface-2 p-1 ring-1 ring-line"
+      >
+        {tab("manual", "À mão")}
+        {tab("paste", "Colar")}
+        {tab("voice", "Por voz")}
       </div>
 
       {mode === "paste" ? (
@@ -125,8 +133,29 @@ export function NewGame({ onCreate, groups, groupId, initialDraft }: Props) {
             {aiPending ? "A analisar…" : "Preencher com IA"}
           </Button>
         </div>
+      ) : mode === "voice" ? (
+        <div
+          role="tabpanel"
+          id="new-game-panel-voice"
+          aria-labelledby="new-game-tab-voice"
+        >
+          <VoiceGameFlow
+            groupId={groupId}
+            onCreate={create}
+            onCreated={() => {
+              setDraft(null);
+              setAiInfo(null);
+              setMode("manual");
+            }}
+          />
+        </div>
       ) : (
-        <div role="tabpanel" id="new-game-panel-manual" aria-labelledby="new-game-tab-manual" className="flex flex-col gap-4">
+        <div
+          role="tabpanel"
+          id="new-game-panel-manual"
+          aria-labelledby="new-game-tab-manual"
+          className="flex flex-col gap-4"
+        >
           {aiInfo ? (
             <Notice tone={aiInfo.tone} role="status">
               {aiInfo.text}
