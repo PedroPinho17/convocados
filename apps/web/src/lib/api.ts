@@ -18,6 +18,7 @@ import type {
   DeleteAccountInput,
   SocketTokenDto,
   CreateGroupInput,
+  GroupBestSlotDto,
   GroupDetailDto,
   GroupDto,
   GroupInviteDto,
@@ -204,6 +205,8 @@ export const getAttendanceForecast = (gameId: string) =>
 export const listGroups = () => request<GroupDto[]>("/groups");
 export const createGroup = (input: CreateGroupInput) => request<GroupDto>("/groups", json(input));
 export const getGroup = (id: string) => request<GroupDetailDto>(`/groups/${id}`);
+export const getGroupBestSlot = (id: string) =>
+  request<GroupBestSlotDto>(`/groups/${id}/best-slot`);
 export const leaveGroup = (id: string) => request<void>(`/groups/${id}/leave`, { method: "POST" });
 export const removeGroupMember = (id: string, userId: string) =>
   request<void>(`/groups/${id}/members/${userId}`, { method: "DELETE" });

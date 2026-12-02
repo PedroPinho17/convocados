@@ -35,7 +35,7 @@ export function NewGame({ onCreate, groups, groupId, initialDraft }: Props) {
   const [aiPending, setAiPending] = useState(false);
   const [aiInfo, setAiInfo] = useState<{ tone: "ok" | "warn"; text: string } | null>(
     initialDraft
-      ? { tone: "ok", text: "Rascunho do assistente: revê e cria o jogo." }
+      ? { tone: "ok", text: "Rascunho preparado: revê e cria o jogo." }
       : null,
   );
   const [error, setError] = useState<string | null>(null);

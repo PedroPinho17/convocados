@@ -2,10 +2,26 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { SPORTS, type CreateGameInput, type GroupDetailDto, type UserDto } from "@convocados/shared";
-import { ApiError, createGame, getGroup, getMe, leaveGroup, removeGroupMember } from "@/lib/api";
+import {
+  SPORTS,
+  type CreateGameInput,
+  type GroupBestSlotDto,
+  type GroupDetailDto,
+  type ParsedGameDraft,
+  type UserDto,
+} from "@convocados/shared";
+import {
+  ApiError,
+  createGame,
+  getGroup,
+  getGroupBestSlot,
+  getMe,
+  leaveGroup,
+  removeGroupMember,
+} from "@/lib/api";
 import { AppNav } from "@/components/app-nav";
 import { GameCard } from "@/components/game-card";
+import { GroupBestSlotCard } from "@/components/group-best-slot-card";
 import { NewGame } from "@/components/new-game";
 import { GroupInvite } from "@/components/group-invite";
 import { BackLink, Badge, Button, Card, CardTitle, Notice, Page } from "@/components/ui";
@@ -19,20 +35,34 @@ export function GroupDetailClient() {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [bestSlot, setBestSlot] = useState<GroupBestSlotDto | null>(null);
+  const [bestSlotLoading, setBestSlotLoading] = useState(true);
+  const [newGameSeed, setNewGameSeed] = useState<{
+    draft: ParsedGameDraft;
+    key: number;
+  } | null>(null);
 
   /** Depois de uma ação (criar jogo, remover membro): volta a ler o grupo. */
   const load = useCallback(async () => {
-    setGroup(await getGroup(id));
+    const [g, slot] = await Promise.all([
+      getGroup(id),
+      getGroupBestSlot(id).catch(() => null),
+    ]);
+    setGroup(g);
+    setBestSlot(slot);
+    setBestSlotLoading(false);
     setLoadedAt(Date.now());
   }, [id]);
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([getGroup(id), getMe()])
-      .then(([g, user]) => {
+    Promise.all([getGroup(id), getMe(), getGroupBestSlot(id).catch(() => null)])
+      .then(([g, user, slot]) => {
         if (cancelled) return;
         setGroup(g);
         setMe(user);
+        setBestSlot(slot);
+        setBestSlotLoading(false);
         setLoadedAt(Date.now());
       })
       .catch((err) => {
@@ -40,6 +70,7 @@ export function GroupDetailClient() {
         router.replace(`/login?next=${encodeURIComponent(`/groups/${id}`)}`);
         return;
       }
+      setBestSlotLoading(false);
       setError(
         err instanceof ApiError && err.status === 403
           ? "Não és membro deste grupo. Pede o link de convite a um membro."
@@ -153,9 +184,15 @@ export function GroupDetailClient() {
               )}
             </section>
 
-            <Card>
+            <Card id="group-new-game">
               <CardTitle>Novo jogo no grupo</CardTitle>
-              <NewGame onCreate={onCreate} groups={[group]} groupId={group.id} />
+              <NewGame
+                key={newGameSeed?.key ?? "new-game"}
+                onCreate={onCreate}
+                groups={[group]}
+                groupId={group.id}
+                initialDraft={newGameSeed?.draft ?? null}
+              />
             </Card>
 
             {past.length > 0 ? (
@@ -173,6 +210,21 @@ export function GroupDetailClient() {
           </div>
 
           <div className="flex flex-col gap-6">
+            <GroupBestSlotCard
+              data={bestSlot}
+              loading={bestSlotLoading}
+              onUseSlot={(draft) => {
+                setNewGameSeed({
+                  draft: { ...draft, groupId: group.id },
+                  key: Date.now(),
+                });
+                document.getElementById("group-new-game")?.scrollIntoView({
+                  behavior: "smooth",
+                  block: "start",
+                });
+              }}
+            />
+
             <GroupInvite inviteCode={group.inviteCode} groupName={group.name} />
 
             <Card>
