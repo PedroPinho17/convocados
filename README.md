@@ -99,6 +99,22 @@ Safety: at most 4 tool calls per request; tool arguments validated with Zod; no 
 private data are sent to the LLM; answers in pt-PT (or English if the user writes in English). Tool names and
 latency are logged, never message contents.
 
+### Create a game by voice
+
+On web (`/assistente` and the create-game screen) and mobile (Assistente / Novo jogo → Por voz), you can
+record a short clip (≈60 s, max 25 MB). The flow is:
+
+1. `POST /ai/transcribe` — multipart `audio` (webm/ogg/m4a/mp3/wav) → Groq Whisper (`whisper-large-v3-turbo`,
+   language `pt`) → `{ text }`. Same auth, daily quota and 10/min throttle as the assistant. Audio and full
+   transcripts are never logged.
+2. Edit the transcript if needed.
+3. `POST /ai/parse-game` — body `{ text, groupId? }` reuses the assistant `draft_game` path (relative dates via
+   `resolveRelativeWhen` in Europe/Lisbon, venue/group matching, permission checks) and returns a
+   `create_game_draft` action for the existing draft card. Missing fields stay empty; nothing is invented.
+4. Confirm with the normal `POST /games` create flow.
+
+Without `GROQ_API_KEY`, both endpoints return the same friendly “IA não está ligada” message as the assistant.
+
 ### Player ratings (Elo)
 
 When the organiser saves a match result (`PATCH /games/:id/result`) and teams A/B exist, each
@@ -189,7 +205,7 @@ Mobile (Expo Go or a development build), in another terminal:
 pnpm mobile
 ```
 
-Optional: `GROQ_API_KEY` in `.env` enables the "paste a message" feature, `RESEND_API_KEY` sends password
+Optional: `GROQ_API_KEY` in `.env` enables paste-a-message, create-by-voice and the assistant; `RESEND_API_KEY` sends password
 reset emails (without it, the link is printed in the API log), and
 `pnpm --filter api venues:import` loads venues from OpenStreetMap for an area.
 

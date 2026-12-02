@@ -100,6 +100,22 @@ Segurança: no máximo 4 chamadas a ferramentas por pedido; argumentos validados
 tokens nem dados privados de outros utilizadores ao LLM; respostas em pt-PT (ou inglês se a pergunta for em inglês).
 Registam-se o nome da ferramenta e a latência, nunca o conteúdo das mensagens.
 
+### Criar jogo por voz
+
+Na web (`/assistente` e o ecrã de criar jogo) e no telemóvel (Assistente / Novo jogo → Por voz) podes
+gravar um clip curto (≈60 s, máx. 25 MB). O fluxo é:
+
+1. `POST /ai/transcribe` — multipart `audio` (webm/ogg/m4a/mp3/wav) → Groq Whisper (`whisper-large-v3-turbo`,
+   idioma `pt`) → `{ text }`. Mesma autenticação, quota diária e limite 10/min do assistente. O áudio e a
+   transcrição completa nunca são registados.
+2. Rever/editar a transcrição.
+3. `POST /ai/parse-game` — body `{ text, groupId? }` reutiliza o caminho `draft_game` do assistente (datas
+   relativas com `resolveRelativeWhen` em Europe/Lisbon, matching de campos/grupos e permissões) e devolve
+   uma ação `create_game_draft` para o cartão de rascunho existente. Campos em falta ficam vazios; nada é inventado.
+4. Confirmar com o `POST /games` normal.
+
+Sem `GROQ_API_KEY`, ambos os endpoints devolvem a mesma mensagem amigável «IA não está ligada» do assistente.
+
 ### Rating dos jogadores (Elo)
 
 Quando o organizador grava o resultado (`PATCH /games/:id/result`) e há equipas A/B, o Elo
@@ -192,7 +208,7 @@ Mobile (Expo Go ou uma development build), noutro terminal:
 pnpm mobile
 ```
 
-Opcional: `GROQ_API_KEY` no `.env` liga o "colar mensagem", `RESEND_API_KEY` envia os emails de recuperação da
+Opcional: `GROQ_API_KEY` no `.env` liga colar mensagem, criar por voz e o assistente; `RESEND_API_KEY` envia os emails de recuperação da
 password (sem ela, o link aparece no log da API), e `pnpm --filter api venues:import` carrega os campos do
 OpenStreetMap de uma zona.
 
