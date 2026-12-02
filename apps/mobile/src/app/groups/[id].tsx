@@ -1,9 +1,25 @@
 import { useCallback, useState } from "react";
 import { Alert, Pressable, Share, Text, View } from "react-native";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { SPORTS, initials, type CreateGameInput, type GroupDetailDto } from "@convocados/shared";
-import { ApiError, createGame, getGroup, getMe, leaveGroup, removeGroupMember } from "../../lib/api";
+import {
+  SPORTS,
+  initials,
+  type CreateGameInput,
+  type GroupBestSlotDto,
+  type GroupDetailDto,
+  type ParsedGameDraft,
+} from "@convocados/shared";
+import {
+  ApiError,
+  createGame,
+  getGroup,
+  getGroupBestSlot,
+  getMe,
+  leaveGroup,
+  removeGroupMember,
+} from "../../lib/api";
 import { GameCard } from "../../components/game-card";
+import { GroupBestSlotCard } from "../../components/group-best-slot-card";
 import { NewGame } from "../../components/new-game";
 import { Badge, Button, Card, CardTitle, Columns, Muted, Notice, Screen } from "../../components/ui";
 import { radius, usePalette, useThemedStyles, type Palette } from "../../lib/theme";
@@ -17,11 +33,25 @@ export default function GroupScreen() {
   const [loaded, setLoaded] = useState<{ group: GroupDetailDto; meId: string; at: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [bestSlot, setBestSlot] = useState<GroupBestSlotDto | null>(null);
+  const [bestSlotLoading, setBestSlotLoading] = useState(true);
+  const [newGameSeed, setNewGameSeed] = useState<{
+    draft: ParsedGameDraft;
+    key: number;
+  } | null>(null);
 
   const load = useCallback(async () => {
     try {
       const [group, me] = await Promise.all([getGroup(id), getMe()]);
       setLoaded({ group, meId: me.id, at: Date.now() });
+      setBestSlotLoading(true);
+      try {
+        setBestSlot(await getGroupBestSlot(id));
+      } catch {
+        setBestSlot(null);
+      } finally {
+        setBestSlotLoading(false);
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         router.replace("/login");
@@ -139,9 +169,26 @@ export default function GroupScreen() {
         main={games}
         side={
           <View style={{ gap: 16 }}>
+            <GroupBestSlotCard
+              data={bestSlot}
+              loading={bestSlotLoading}
+              onUseSlot={(draft) =>
+                setNewGameSeed({
+                  draft: { ...draft, groupId: group.id },
+                  key: Date.now(),
+                })
+              }
+            />
+
             <Card>
               <CardTitle>Novo jogo no grupo</CardTitle>
-              <NewGame onCreate={onCreate} groups={[group]} groupId={group.id} />
+              <NewGame
+                key={newGameSeed?.key ?? "new-game"}
+                onCreate={onCreate}
+                groups={[group]}
+                groupId={group.id}
+                initialDraft={newGameSeed?.draft ?? null}
+              />
             </Card>
 
             <Card>
