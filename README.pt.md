@@ -95,10 +95,21 @@ e reutiliza os serviços e as regras de permissão já existentes):
 - `who_has_not_paid` — só o organizador
 - `find_venues` — pesquisa de campos por texto/cidade
 - `draft_game` — devolve só uma ação `create_game_draft`; nunca cria o jogo (o cliente confirma no endpoint normal)
+- `get_group_best_slot` — melhor dia/hora e campo do grupo a partir da ocupação histórica (só membros; sem inventar dados)
 
 Segurança: no máximo 4 chamadas a ferramentas por pedido; argumentos validados com Zod; nunca se enviam emails,
 tokens nem dados privados de outros utilizadores ao LLM; respostas em pt-PT (ou inglês se a pergunta for em inglês).
 Registam-se o nome da ferramenta e a latência, nunca o conteúdo das mensagens.
+
+### Melhor dia, hora e campo
+
+`GET /groups/:id/best-slot` (só membros) ordena jogos passados não cancelados em Europe/Lisbon pela
+taxa média de ocupação (confirmados / vagas), depois pelo número de jogos e pela recência. Devolve o
+melhor dia/hora (ex.: «Quinta-feira às 21:00»), o melhor campo com `venueId` e até três opções. Com
+menos de 3 jogos passados → `enoughData: false` e sugestões a null. Só SQL/estatísticas — sem custo de
+LLM. A ferramenta do Assistente `get_group_best_slot` reutiliza o mesmo serviço. Nas páginas do grupo
+(web e telemóvel) há o cartão «Melhor horário e campo» com «Criar jogo neste horário» para pré-preencher
+o Novo jogo.
 
 ### Criar jogo por voz
 

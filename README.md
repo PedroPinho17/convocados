@@ -94,10 +94,20 @@ The model may call these tools (each runs as the signed-in user and reuses exist
 - `who_has_not_paid` — organiser only
 - `find_venues` — venue search by query/city
 - `draft_game` — returns a `create_game_draft` action only; never creates the game (client confirms via the normal create endpoint)
+- `get_group_best_slot` — best weekday/time and venue for a group from past fill rates (members only; no invented data)
 
 Safety: at most 4 tool calls per request; tool arguments validated with Zod; no emails, tokens or other users’
 private data are sent to the LLM; answers in pt-PT (or English if the user writes in English). Tool names and
 latency are logged, never message contents.
+
+### Best day, time and venue
+
+`GET /groups/:id/best-slot` (group members only) ranks past non-cancelled games in Europe/Lisbon by
+average fill rate (confirmed / slots), then games played and recency. It returns the top day/time
+label (e.g. “Quinta-feira às 21:00”), the best venue with a `venueId`, and up to three slot options.
+Fewer than 3 past games → `enoughData: false` and null suggestions. Pure SQL/stats — no LLM cost.
+The Assistente tool `get_group_best_slot` reuses the same service. Web and mobile group pages show a
+“Melhor horário e campo” card with “Criar jogo neste horário” to pre-fill NewGame.
 
 ### Create a game by voice
 
