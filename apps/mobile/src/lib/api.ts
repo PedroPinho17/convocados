@@ -14,8 +14,9 @@ import type {
   RatingDto,
   UpsertRatingInput,
   GenerateTeamsInput,
-  ParseGameMessageInput,
-  ParseGameResultDto,
+  ParseGameTextInput,
+  CreateGameDraftAction,
+  TranscribeResultDto,
   ForgotPasswordInput,
   DeleteAccountInput,
   VenueDto,
@@ -76,7 +77,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set("X-Client", "mobile");
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  if (init?.body && !headers.has("Content-Type")) {
+  if (
+    init?.body &&
+    !(typeof FormData !== "undefined" && init.body instanceof FormData) &&
+    !headers.has("Content-Type")
+  ) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -190,8 +195,26 @@ export const upsertRating = (gameId: string, input: UpsertRatingInput) =>
 export const generateTeams = (gameId: string, input: GenerateTeamsInput = {}) =>
   request<GameDetailDto>(`/games/${gameId}/teams`, json(input));
 
-export const parseGameMessage = (input: ParseGameMessageInput) =>
-  request<ParseGameResultDto>("/ai/parse-game", json(input));
+export const parseGameText = (input: ParseGameTextInput) =>
+  request<CreateGameDraftAction>("/ai/parse-game", json(input));
+
+/** @deprecated Use parseGameText. */
+export const parseGameMessage = (input: { message: string; groupId?: string }) =>
+  parseGameText({ text: input.message, groupId: input.groupId });
+
+export const transcribeAudio = async (
+  uri: string,
+  filename = "audio.m4a",
+  mimeType = "audio/m4a",
+) => {
+  const body = new FormData();
+  body.append("audio", {
+    uri,
+    name: filename,
+    type: mimeType,
+  } as unknown as Blob);
+  return request<TranscribeResultDto>("/ai/transcribe", { method: "POST", body });
+};
 
 export const askAssistant = (input: AssistantRequestInput) =>
   request<AssistantReplyDto>("/ai/assistant", json(input));

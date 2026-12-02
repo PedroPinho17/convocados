@@ -1,24 +1,18 @@
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { CreateGameInput, GroupDto, ParsedGameDraft } from "@convocados/shared";
-import { ApiError, parseGameMessage } from "../lib/api";
+import { ApiError, parseGameText } from "../lib/api";
 import { radius, usePalette } from "../lib/theme";
 import { GameForm } from "./game-form";
+import { VoiceGameFlow } from "./voice-game-flow";
 import { Button, Field, Muted, Notice } from "./ui";
 
-type Mode = "manual" | "paste";
+type Mode = "manual" | "paste" | "voice";
 
-/**
- * Criar um jogo de uma de duas formas: preencher à mão, ou colar a mensagem do grupo
- * e a IA preenche. Depois da IA, volta ao formulário já preenchido, para rever e criar.
- */
 type Props = {
   onCreate: (input: CreateGameInput) => Promise<void>;
-  /** Grupos de que sou membro (para escolher onde fica o jogo). */
   groups?: GroupDto[];
-  /** Jogo novo dentro de um grupo (ecrã do grupo): grupo fixo. */
   groupId?: string | null;
-  /** Rascunho vindo do assistente (Editar). */
   initialDraft?: ParsedGameDraft | null;
 };
 
@@ -41,19 +35,22 @@ export function NewGame({ onCreate, groups = [], groupId, initialDraft }: Props)
     setError(null);
     setAiPending(true);
     try {
-      const result = await parseGameMessage({ message: paste });
-      setDraft(result.draft);
+      const action = await parseGameText({
+        text: paste,
+        ...(groupId ? { groupId } : {}),
+      });
+      setDraft(action.payload);
       setFormKey((k) => k + 1);
       setMode("manual");
       setAiInfo(
-        result.ok
+        action.missingFields.length === 0
           ? {
               tone: "ok",
-              text: `A IA preencheu o formulário: revê e carrega em Criar jogo. Restam ${result.remainingToday} pedidos hoje.`,
+              text: "A IA preencheu o formulário: revê e carrega em Criar jogo.",
             }
           : {
               tone: "warn",
-              text: `A IA não conseguiu ler tudo: completa o formulário. Restam ${result.remainingToday} pedidos hoje.`,
+              text: "A IA não conseguiu ler tudo: completa o formulário.",
             },
       );
     } catch (err) {
@@ -89,7 +86,9 @@ export function NewGame({ onCreate, groups = [], groupId, initialDraft }: Props)
           borderColor: c.brand,
         }}
       >
-        <Text style={{ fontWeight: "700", color: selected ? c.brandStrong : c.muted }}>{label}</Text>
+        <Text style={{ fontWeight: "700", color: selected ? c.brandStrong : c.muted }}>
+          {label}
+        </Text>
       </Pressable>
     );
   };
@@ -108,8 +107,9 @@ export function NewGame({ onCreate, groups = [], groupId, initialDraft }: Props)
           borderColor: c.line,
         }}
       >
-        {tab("manual", "Preencher à mão")}
-        {tab("paste", "Colar mensagem")}
+        {tab("manual", "À mão")}
+        {tab("paste", "Colar")}
+        {tab("voice", "Por voz")}
       </View>
 
       {mode === "paste" ? (
@@ -133,6 +133,8 @@ export function NewGame({ onCreate, groups = [], groupId, initialDraft }: Props)
             disabled={paste.trim().length < 10}
           />
         </View>
+      ) : mode === "voice" ? (
+        <VoiceGameFlow groupId={groupId} onCreate={create} />
       ) : (
         <View style={{ gap: 12 }}>
           {aiInfo ? <Notice tone={aiInfo.tone} text={aiInfo.text} /> : null}

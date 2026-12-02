@@ -11,19 +11,23 @@ import {
 } from "react-native";
 import { router } from "expo-router";
 import {
-  SPORTS,
   createGameSchema,
-  formatAssistantMissingFields,
-  formatEuros,
-  sharePerPlayerCents,
   type CreateGameDraftAction,
   type AssistantMessageInput,
   type CreateGameInput,
   type ParsedGameDraft,
 } from "@convocados/shared";
-import { ApiError, askAssistant, createGame } from "../lib/api";
+import {
+  ApiError,
+  askAssistant,
+  createGame,
+  parseGameText,
+  transcribeAudio,
+} from "../lib/api";
 import { setPendingDraft } from "../lib/pending-draft";
-import { Button, Notice } from "../components/ui";
+import { GameDraftCard } from "../components/game-draft-card";
+import { VoiceRecorder } from "../components/voice-recorder";
+import { Button, Field, Notice } from "../components/ui";
 import { radius, usePalette, useThemedStyles, type Palette } from "../lib/theme";
 
 type TextMessage = AssistantMessageInput & { id: string; kind: "text" };
@@ -98,6 +102,8 @@ export default function AssistenteScreen() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [voiceTranscript, setVoiceTranscript] = useState<string | null>(null);
+  const [voiceBusy, setVoiceBusy] = useState(false);
   const listRef = useRef<FlatList<ThreadItem> | null>(null);
   const idSeq = useRef(0);
   const nextId = (prefix: string) => {
@@ -170,6 +176,63 @@ export default function AssistenteScreen() {
     }
   }
 
+  async function onVoiceRecorded(uri: string) {
+    setError(null);
+    setVoiceBusy(true);
+    try {
+      const { text } = await transcribeAudio(uri, "voz.m4a", "audio/m4a");
+      if (!text.trim()) {
+        setError("Não conseguimos ouvir nada. Tenta gravar outra vez.");
+        return;
+      }
+      setVoiceTranscript(text.trim());
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "A transcrição falhou. Tenta outra vez.",
+      );
+    } finally {
+      setVoiceBusy(false);
+    }
+  }
+
+  async function onVoiceParse() {
+    const text = voiceTranscript?.trim() ?? "";
+    if (text.length < 10 || voiceBusy || pending) return;
+    setError(null);
+    setVoiceBusy(true);
+    const userMsg: TextMessage = {
+      id: nextId("u"),
+      kind: "text",
+      role: "user",
+      content: text.slice(0, 500),
+    };
+    setThread((prev) => [...prev.filter((t) => t.kind !== "draft"), userMsg]);
+    try {
+      const draft = await parseGameText({ text });
+      setThread((prev) => [
+        ...prev,
+        {
+          id: nextId("a"),
+          kind: "text",
+          role: "assistant",
+          content: "Preparei o rascunho, confirma abaixo.",
+        },
+        { id: nextId("d"), kind: "draft", action: draft },
+      ]);
+      setVoiceTranscript(null);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "Não foi possível analisar o áudio.",
+      );
+    } finally {
+      setVoiceBusy(false);
+    }
+  }
+
   async function onConfirmDraft(draftId: string, action: CreateGameDraftAction) {
     if (action.missingFields.length > 0) return;
     const inputGame = draftToCreateInput(action.payload);
@@ -229,6 +292,7 @@ export default function AssistenteScreen() {
         <View style={s.empty}>
           <Text style={s.intro}>
             Estatísticas, jogos, campos ou um rascunho — em linguagem simples.
+            Também podes criar um jogo por voz.
           </Text>
           <View style={s.chips}>
             {EXAMPLES.map((q) => (
@@ -287,7 +351,7 @@ export default function AssistenteScreen() {
             }
             if (item.kind === "draft") {
               return (
-                <DraftCard
+                <GameDraftCard
                   action={item.action}
                   canCreate={canCreate && activeDraft?.id === item.id}
                   creating={creating}
@@ -354,110 +418,57 @@ export default function AssistenteScreen() {
         </View>
       ) : null}
 
-      <View style={[s.composer, { borderTopColor: c.line, backgroundColor: c.surface }]}>
-        <TextInput
-          value={input}
-          onChangeText={(t) => setInput(t.slice(0, 500))}
-          placeholder="Escreve a tua pergunta…"
-          placeholderTextColor={c.muted}
-          editable={!pending}
-          multiline
-          maxLength={500}
-          style={[s.input, { color: c.ink, borderColor: c.line, backgroundColor: c.canvas }]}
-        />
-        <Button
-          label={pending ? "A enviar…" : "Enviar"}
-          onPress={() => void send(input)}
-          disabled={pending || !input.trim()}
-        />
-      </View>
-    </KeyboardAvoidingView>
-  );
-}
-
-function DraftCard({
-  action,
-  canCreate,
-  creating,
-  pending,
-  onConfirm,
-  onEdit,
-  onCancel,
-  onPickVenue,
-}: {
-  action: CreateGameDraftAction;
-  canCreate: boolean;
-  creating: boolean;
-  pending: boolean;
-  onConfirm: () => void;
-  onEdit: () => void;
-  onCancel: () => void;
-  onPickVenue?: (venueId: string, venueName: string) => void;
-}) {
-  const s = useThemedStyles(styles);
-  const d = action.payload;
-  const sport = d.sport ?? "football";
-  const when = d.startsAt ? formatWhen(d.startsAt) : null;
-  const total = d.totalPriceCents ?? 0;
-  const perPerson =
-    d.slots != null ? formatEuros(sharePerPlayerCents(total, d.slots)) : "—";
-  const venueLabel = d.venueName
-    ? d.location && d.location !== d.venueName
-      ? `${d.venueName} (${d.location})`
-      : d.venueName
-    : (d.location ?? "—");
-  const venueOptions = action.venueOptions ?? [];
-
-  return (
-    <View style={s.draftCard}>
-      <Text style={s.draftTitle}>Rascunho de jogo</Text>
-      <Text style={s.draftLine}>Título: {d.title ?? "—"}</Text>
-      <Text style={s.draftLine}>Desporto: {SPORTS[sport].label}</Text>
-      <Text style={s.draftLine}>
-        Dia: {when ? `${when.weekday}, ${when.date}` : "—"}
-      </Text>
-      <Text style={s.draftLine}>Hora: {when?.hour ?? "—"}</Text>
-      <Text style={s.draftLine}>Local: {venueLabel}</Text>
-      <Text style={s.draftLine}>Grupo: {d.groupName ?? "—"}</Text>
-      <Text style={s.draftLine}>Vagas: {d.slots ?? "—"}</Text>
-      <Text style={s.draftLine}>Suplentes: {d.subs ?? "—"}</Text>
-      <Text style={s.draftLine}>Custo total: {formatEuros(total)}</Text>
-      <Text style={s.draftLine}>Custo por pessoa: {perPerson}</Text>
-      {action.missingFields.length > 0 ? (
-        <Text style={s.warn}>
-          Falta: {formatAssistantMissingFields(action.missingFields)}. Completa
-          com Editar ou no chat.
-        </Text>
-      ) : null}
-      {action.needsVenue && venueOptions.length > 0 && onPickVenue ? (
-        <View style={s.venuePick}>
-          <Text style={s.hint}>Escolhe o campo:</Text>
-          {venueOptions.slice(0, 3).map((v) => (
-            <Button
-              key={v.id}
-              label={v.city ? `${v.name} · ${v.city}` : v.name}
-              variant="secondary"
-              disabled={creating || pending}
-              onPress={() => onPickVenue(v.id, v.name)}
-            />
-          ))}
+      {voiceTranscript !== null ? (
+        <View style={[s.composer, { borderTopColor: c.line, backgroundColor: c.surface }]}>
+          <Field
+            label="Transcrição"
+            multiline
+            value={voiceTranscript}
+            onChangeText={(t) => setVoiceTranscript(t.slice(0, 4000))}
+            editable={!voiceBusy}
+          />
+          <Button
+            label={voiceBusy ? "A analisar…" : "Criar rascunho"}
+            onPress={() => void onVoiceParse()}
+            loading={voiceBusy}
+            disabled={voiceBusy || voiceTranscript.trim().length < 10}
+          />
+          <Button
+            label="Cancelar"
+            variant="ghost"
+            disabled={voiceBusy}
+            onPress={() => setVoiceTranscript(null)}
+          />
         </View>
-      ) : action.needsVenue ? (
-        <Text style={s.hint}>
-          Há vários campos possíveis — escolhe um em Editar.
-        </Text>
-      ) : null}
-      <View style={s.draftActions}>
-        <Button
-          label={creating ? "A criar…" : "Criar jogo"}
-          onPress={onConfirm}
-          disabled={!canCreate || pending || Boolean(action.needsVenue)}
-          loading={creating}
-        />
-        <Button label="Editar" variant="secondary" onPress={onEdit} disabled={creating} />
-        <Button label="Cancelar" variant="ghost" onPress={onCancel} disabled={creating} />
-      </View>
-    </View>
+      ) : (
+        <View style={[s.composer, { borderTopColor: c.line, backgroundColor: c.surface }]}>
+          <TextInput
+            value={input}
+            onChangeText={(t) => setInput(t.slice(0, 500))}
+            placeholder="Escreve a tua pergunta…"
+            placeholderTextColor={c.muted}
+            editable={!pending && !voiceBusy}
+            multiline
+            maxLength={500}
+            style={[s.input, { color: c.ink, borderColor: c.line, backgroundColor: c.canvas }]}
+          />
+          {voiceBusy ? (
+            <Text style={{ color: c.muted }}>A transcrever…</Text>
+          ) : (
+            <VoiceRecorder
+              disabled={pending || creating}
+              onRecorded={(uri) => void onVoiceRecorded(uri)}
+              onError={setError}
+            />
+          )}
+          <Button
+            label={pending ? "A enviar…" : "Enviar"}
+            onPress={() => void send(input)}
+            disabled={pending || voiceBusy || !input.trim()}
+          />
+        </View>
+      )}
+    </KeyboardAvoidingView>
   );
 }
 
