@@ -39,10 +39,16 @@ servers wake up.
 
 | Light | Dark |
 |---|---|
-| ![My games: football, tennis, padel, basketball and volleyball, with the groups shortcut and the new game form](docs/media/games-desktop.png) | ![My games in dark mode](docs/media/games-desktop-dark.png) |
-| ![A game with confirmed players, payments, invite QR code and teams](docs/media/game-desktop.png) | ![The same game in dark mode](docs/media/game-desktop-dark.png) |
+| ![My games: football, volleyball, padel, tennis and basketball, with the groups shortcut and the new game form (by hand, paste or by voice)](docs/media/games-desktop.png) | ![My games in dark mode](docs/media/games-desktop-dark.png) |
+| ![A group game with 9 of 10 players confirmed, payments, invite QR code and attendance forecast](docs/media/game-desktop.png) | ![The same game in dark mode](docs/media/game-desktop-dark.png) |
+| ![Group page with the “Melhor horário e campo” card: Thursday at 21:00, 95% fill rate, at Pavilhão Municipal de Arrifana, and a “Criar jogo neste horário” button](docs/media/group-desktop.png) | ![The group page in dark mode](docs/media/group-desktop-dark.png) |
 | <img src="docs/media/games-mobile.png" alt="My games on a phone" width="300"> | <img src="docs/media/games-mobile-dark.png" alt="My games on a phone, dark mode" width="300"> |
 | <img src="docs/media/game-mobile.png" alt="The game on a phone" width="300"> | <img src="docs/media/game-mobile-dark.png" alt="The game on a phone, dark mode" width="300"> |
+| <img src="docs/media/group-mobile.png" alt="The group's best time and venue on a phone" width="300"> | <img src="docs/media/group-mobile-dark.png" alt="The group's best time and venue on a phone, dark mode" width="300"> |
+
+| Assistente | Create a game by voice |
+|---|---|
+| ![Assistente: the request “Marca um jogo sexta às 21h no pavilhão de Arrifana, somos 10, 40 euros” and the draft card with day, time, venue, group, slots and cost, ready to confirm](docs/media/assistant-desktop.png) | ![The “Por voz” tab of the new game form: the editable transcript of the recording and the “Criar rascunho” button](docs/media/voice-desktop.png) |
 
 ![Homepage](docs/media/home.png)
 

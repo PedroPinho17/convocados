@@ -39,10 +39,16 @@ cerca de um minuto, enquanto os servidores acordam.
 
 | Claro | Escuro |
 |---|---|
-| ![Os meus jogos: futebol, ténis, padel, basquetebol e voleibol, com o atalho para os grupos e o formulário de jogo novo](docs/media/games-desktop.png) | ![Os meus jogos em modo escuro](docs/media/games-desktop-dark.png) |
-| ![Um jogo com confirmados, pagamentos, QR do convite e equipas](docs/media/game-desktop.png) | ![O mesmo jogo em modo escuro](docs/media/game-desktop-dark.png) |
+| ![Os meus jogos: futebol, voleibol, padel, ténis e basquetebol, com o atalho para os grupos e o formulário de jogo novo (à mão, colar ou por voz)](docs/media/games-desktop.png) | ![Os meus jogos em modo escuro](docs/media/games-desktop-dark.png) |
+| ![Um jogo do grupo com 9 de 10 confirmados, pagamentos, QR do convite e previsão de comparecimento](docs/media/game-desktop.png) | ![O mesmo jogo em modo escuro](docs/media/game-desktop-dark.png) |
+| ![Página do grupo com o cartão «Melhor horário e campo»: quinta-feira às 21:00, 95% de ocupação, no Pavilhão Municipal de Arrifana, e o botão «Criar jogo neste horário»](docs/media/group-desktop.png) | ![A página do grupo em modo escuro](docs/media/group-desktop-dark.png) |
 | <img src="docs/media/games-mobile.png" alt="Os meus jogos no telemóvel" width="300"> | <img src="docs/media/games-mobile-dark.png" alt="Os meus jogos no telemóvel, modo escuro" width="300"> |
 | <img src="docs/media/game-mobile.png" alt="O jogo no telemóvel" width="300"> | <img src="docs/media/game-mobile-dark.png" alt="O jogo no telemóvel, modo escuro" width="300"> |
+| <img src="docs/media/group-mobile.png" alt="O melhor horário e campo do grupo no telemóvel" width="300"> | <img src="docs/media/group-mobile-dark.png" alt="O melhor horário e campo do grupo no telemóvel, modo escuro" width="300"> |
+
+| Assistente | Criar jogo por voz |
+|---|---|
+| ![Assistente: o pedido «Marca um jogo sexta às 21h no pavilhão de Arrifana, somos 10, 40 euros» e o cartão de rascunho com dia, hora, local, grupo, vagas e custo, pronto a confirmar](docs/media/assistant-desktop.png) | ![Separador «Por voz» do Novo jogo: a transcrição editável da gravação e o botão «Criar rascunho»](docs/media/voice-desktop.png) |
 
 ![Página inicial](docs/media/home.png)
 
